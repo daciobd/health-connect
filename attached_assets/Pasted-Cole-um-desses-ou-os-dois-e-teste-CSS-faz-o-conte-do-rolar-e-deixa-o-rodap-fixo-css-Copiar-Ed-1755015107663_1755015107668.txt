@@ -1,0 +1,102 @@
+Cole um desses (ou os dois) e teste:
+
+CSS (faz o conteúdo rolar e deixa o rodapé fixo)
+css
+Copiar
+Editar
+/* global.css (ou equivalente) */
+[data-radix-dialog-content] {
+  max-height: 80vh !important;
+  overflow: hidden !important;           /* container do modal */
+  display: grid !important;
+  grid-template-rows: 1fr auto !important;
+}
+[data-radix-dialog-content] .consent-scroll {
+  overflow-y: auto !important;           /* área que rola */
+  padding: 1.5rem !important;
+  max-height: 70vh !important;
+}
+[data-radix-dialog-footer] {
+  position: sticky !important;
+  bottom: 0;
+  background: var(--background, #fff);
+  border-top: 1px solid hsl(0 0% 90%);
+  padding: .75rem 1rem;
+}
+JSX (garante rolagem, botão e fechamento)
+No componente do banner:
+
+tsx
+Copiar
+Editar
+<Dialog open={open} onOpenChange={setOpen}>
+  <DialogContent aria-describedby="ai-consent-desc">
+    <div className="consent-scroll">
+      <DialogHeader>
+        <DialogTitle>Uso de IA — Termo de Consentimento</DialogTitle>
+        <DialogDescription id="ai-consent-desc">
+          Este assistente é apenas de apoio, não substitui o médico…
+        </DialogDescription>
+      </DialogHeader>
+
+      {/* todo o texto grande entra aqui */}
+    </div>
+
+    <DialogFooter data-radix-dialog-footer>
+      <Button variant="outline" onClick={() => setOpen(false)}>Fechar</Button>
+      <Button
+        onClick={async () => {
+          console.log("Autorizar IA: clicado");
+          const r = await fetch("/api/medical/consent", {
+            method: "POST",
+            credentials: "include",
+            headers: {"Content-Type":"application/json"},
+            body: JSON.stringify({ consent: true }),
+          });
+          console.log("POST /api/medical/consent =", r.status);
+          if (r.ok) setOpen(false); // fecha sem precisar dar refresh
+        }}
+      >
+        Entendi — Autorizar IA
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+Repara no aria-describedby (resolve o warning) e na div.consent-scroll (resolve a rolagem). O setOpen(false) fecha o modal sem precisar recarregar.
+
+2) Ajuste “certo” (controlado + flags + cache)
+Se preferir deixar redondinho, envolva com React Query:
+
+tsx
+Copiar
+Editar
+const { data: consent } = useQuery({
+  queryKey: ["ai-consent"],
+  queryFn: async () => {
+    const r = await fetch("/api/medical/consent",{credentials:"include"});
+    return r.status === 404 ? { consent:false } : r.json();
+  },
+  staleTime: 60_000,
+});
+
+const mutation = useMutation({
+  mutationFn: async () => fetch("/api/medical/consent",{
+    method:"POST", credentials:"include",
+    headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({consent:true})
+  }).then(r=>{ if(!r.ok) throw new Error(); }),
+  onSuccess: () => {
+    queryClient.invalidateQueries({ queryKey:["ai-consent"]});
+    setOpen(false);
+  }
+});
+E desabilite os botões de IA até consent.consent === true.
+
+Sobre o erro de CSP do Replit
+Se quiser sumir com o erro apenas no dev, adicione no servidor (CSP usado em dev) algo como:
+
+rust
+Copiar
+Editar
+script-src 'self' 'unsafe-inline' 'unsafe-eval' https://replit.com;
+…ou remova a injeção do banner do Replit. Em produção, mantenha CSP bem restrita.

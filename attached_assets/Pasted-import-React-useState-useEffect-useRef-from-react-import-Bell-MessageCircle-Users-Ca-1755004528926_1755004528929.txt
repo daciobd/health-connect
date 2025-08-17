@@ -1,0 +1,752 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Bell, MessageCircle, Users, Calendar, Activity, Stethoscope, Brain, AlertTriangle, Pill, Search, User, Clock, CheckCircle, XCircle, Zap } from 'lucide-react';
+
+const TelemedSystem = () => {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [notificacoes, setNotificacoes] = useState([]);
+  const [mostrarNotificacoes, setMostrarNotificacoes] = useState(false);
+  const [somAtivo, setSomAtivo] = useState(true);
+  const [chatAberto, setChatAberto] = useState(false);
+  const [mensagens, setMensagens] = useState([]);
+  const [inputMensagem, setInputMensagem] = useState('');
+  const [pacienteConectado, setPacienteConectado] = useState(false);
+  
+  // Estados da IA Assistente
+  const [analiseIA, setAnaliseIA] = useState(null);
+  const [sintomasInput, setSintomasInput] = useState('');
+  const [historicoPaciente, setHistoricoPaciente] = useState({
+    idade: 35,
+    sexo: 'M',
+    alergias: ['Penicilina', 'Dipirona'],
+    medicamentosAtuais: ['Losartana 50mg', 'Sinvastatina 20mg'],
+    condicoesCronicas: ['Hipertensão', 'Dislipidemia'],
+    historicoConsultas: []
+  });
+  const [carregandoIA, setCarregandoIA] = useState(false);
+
+  // Base de conhecimento médico simulada
+  const baseConhecimento = {
+    sintomas: {
+      'febre': { peso: 8, urgencia: 'media', areas: ['infectologia', 'clinica'] },
+      'dor de cabeça': { peso: 6, urgencia: 'baixa', areas: ['neurologia', 'clinica'] },
+      'dor no peito': { peso: 10, urgencia: 'alta', areas: ['cardiologia', 'emergencia'] },
+      'falta de ar': { peso: 9, urgencia: 'alta', areas: ['cardiologia', 'pneumologia'] },
+      'tosse': { peso: 5, urgencia: 'baixa', areas: ['pneumologia', 'clinica'] },
+      'dor abdominal': { peso: 7, urgencia: 'media', areas: ['gastroenterologia', 'cirurgia'] },
+      'vomito': { peso: 6, urgencia: 'media', areas: ['gastroenterologia', 'clinica'] },
+      'tontura': { peso: 6, urgencia: 'media', areas: ['neurologia', 'otorrino'] },
+      'dor nas costas': { peso: 4, urgencia: 'baixa', areas: ['ortopedia', 'clinica'] },
+      'palpitação': { peso: 8, urgencia: 'media', areas: ['cardiologia'] }
+    },
+    diagnosticos: {
+      'febre + dor de cabeça': { diagnostico: 'Síndrome Gripal', probabilidade: 85, urgencia: 'media' },
+      'dor no peito + falta de ar': { diagnostico: 'Possível IAM', probabilidade: 75, urgencia: 'alta' },
+      'febre + tosse': { diagnostico: 'Infecção Respiratória', probabilidade: 80, urgencia: 'media' },
+      'dor abdominal + vomito': { diagnostico: 'Gastroenterite', probabilidade: 70, urgencia: 'media' },
+      'tontura + palpitação': { diagnostico: 'Arritmia Cardíaca', probabilidade: 65, urgencia: 'media' }
+    },
+    medicamentos: {
+      'Losartana': { categoria: 'Anti-hipertensivo', interacoes: ['Potássio', 'Espironolactona'] },
+      'Sinvastatina': { categoria: 'Estatina', interacoes: ['Gemfibrozila', 'Ciclosporina'] },
+      'Paracetamol': { categoria: 'Analgésico', interacoes: ['Álcool', 'Warfarina'] },
+      'Ibuprofeno': { categoria: 'AINE', interacoes: ['Losartana', 'Warfarina', 'Lítio'] },
+      'Amoxicilina': { categoria: 'Antibiótico', interacoes: ['Warfarina'] }
+    }
+  };
+
+  const audioContext = useRef(null);
+
+  useEffect(() => {
+    try {
+      audioContext.current = new (window.AudioContext || window.webkitAudioContext)();
+    } catch (e) {
+      console.log('Audio não suportado');
+    }
+
+    // Solicitar permissão para notificações
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission();
+    }
+
+    // Simular conexão do paciente após 10 segundos
+    const timer = setTimeout(() => {
+      setPacienteConectado(true);
+      adicionarNotificacao('Paciente João Silva conectado à consulta', 'Consulta às 14:30 iniciada', 'paciente');
+    }, 10000);
+
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Função da IA para análise de sintomas
+  const analisarSintomas = async () => {
+    if (!sintomasInput.trim()) return;
+    
+    setCarregandoIA(true);
+    
+    // Simular processamento da IA
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    
+    const sintomas = sintomasInput.toLowerCase().split(',').map(s => s.trim());
+    let scoreUrgencia = 0;
+    let areasEspecialidade = new Set();
+    let possiveisDiagnosticos = [];
+    
+    // Análise de sintomas individuais
+    sintomas.forEach(sintoma => {
+      const info = baseConhecimento.sintomas[sintoma];
+      if (info) {
+        scoreUrgencia += info.peso;
+        info.areas.forEach(area => areasEspecialidade.add(area));
+      }
+    });
+    
+    // Buscar diagnósticos combinados
+    for (const [combo, info] of Object.entries(baseConhecimento.diagnosticos)) {
+      const comboSintomas = combo.split(' + ');
+      if (comboSintomas.every(s => sintomas.includes(s))) {
+        possiveisDiagnosticos.push(info);
+      }
+    }
+    
+    // Determinar nível de urgência
+    let nivelUrgencia = 'baixa';
+    if (scoreUrgencia >= 15) nivelUrgencia = 'alta';
+    else if (scoreUrgencia >= 10) nivelUrgencia = 'media';
+    
+    // Sugerir medicamentos baseados no histórico
+    const medicamentosSugeridos = [];
+    if (sintomas.includes('febre') || sintomas.includes('dor de cabeça')) {
+      medicamentosSugeridos.push('Paracetamol 750mg - 1 comp a cada 6h');
+    }
+    if (sintomas.includes('dor no peito') && historicoPaciente.condicoesCronicas.includes('Hipertensão')) {
+      medicamentosSugeridos.push('⚠️ Avaliar ajuste de Losartana');
+    }
+    
+    // Verificar interações medicamentosas
+    const interacoes = [];
+    historicoPaciente.medicamentosAtuais.forEach(med => {
+      const medBase = med.split(' ')[0];
+      const info = baseConhecimento.medicamentos[medBase];
+      if (info && info.interacoes.length > 0) {
+        interacoes.push({
+          medicamento: medBase,
+          interacoes: info.interacoes
+        });
+      }
+    });
+    
+    const resultado = {
+      sintomas: sintomas,
+      scoreUrgencia,
+      nivelUrgencia,
+      especialidades: Array.from(areasEspecialidade),
+      diagnosticosPossiveis: possiveisDiagnosticos,
+      medicamentosSugeridos,
+      interacoesMedicamentosas: interacoes,
+      recomendacoes: gerarRecomendacoes(nivelUrgencia, sintomas),
+      timestamp: new Date()
+    };
+    
+    setAnaliseIA(resultado);
+    setCarregandoIA(false);
+    
+    // Notificar resultado
+    const tipoNotificacao = nivelUrgencia === 'alta' ? 'urgente' : 'ia';
+    adicionarNotificacao(
+      `IA: Análise de sintomas concluída`,
+      `Nível de urgência: ${nivelUrgencia.toUpperCase()}`,
+      tipoNotificacao
+    );
+  };
+  
+  const gerarRecomendacoes = (urgencia, sintomas) => {
+    const recomendacoes = [];
+    
+    if (urgencia === 'alta') {
+      recomendacoes.push('🚨 URGENTE: Avaliar imediatamente');
+      recomendacoes.push('📞 Considerar encaminhamento ao PS');
+    } else if (urgencia === 'media') {
+      recomendacoes.push('⏰ Agendar consulta nas próximas 24h');
+      recomendacoes.push('📋 Solicitar exames complementares');
+    } else {
+      recomendacoes.push('📅 Retorno em 7-15 dias');
+      recomendacoes.push('💊 Tratamento sintomático');
+    }
+    
+    if (sintomas.includes('febre')) {
+      recomendacoes.push('🌡️ Monitorar temperatura');
+    }
+    
+    if (sintomas.includes('dor no peito')) {
+      recomendacoes.push('📊 ECG obrigatório');
+    }
+    
+    return recomendacoes;
+  };
+
+  const playNotificationSound = (tipo) => {
+    if (!somAtivo || !audioContext.current) return;
+
+    try {
+      const oscillator = audioContext.current.createOscillator();
+      const gainNode = audioContext.current.createGain();
+      
+      oscillator.connect(gainNode);
+      gainNode.connect(audioContext.current.destination);
+      
+      const frequencias = {
+        'paciente': [440, 554, 659],
+        'mensagem': [659, 554, 440],
+        'receita': [523, 659, 784, 880],
+        'urgente': [880, 440, 880, 440],
+        'ia': [330, 440, 550, 660]
+      };
+      
+      const freq = frequencias[tipo] || [440];
+      let index = 0;
+      
+      const playNote = () => {
+        if (index < freq.length) {
+          oscillator.frequency.setValueAtTime(freq[index], audioContext.current.currentTime);
+          gainNode.gain.setValueAtTime(0.1, audioContext.current.currentTime);
+          gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.current.currentTime + 0.3);
+          index++;
+          if (index < freq.length) {
+            setTimeout(playNote, 300);
+          } else {
+            setTimeout(() => oscillator.stop(), 300);
+          }
+        }
+      };
+      
+      oscillator.start();
+      playNote();
+    } catch (e) {
+      console.log('Erro ao reproduzir som:', e);
+    }
+  };
+
+  const showBrowserNotification = (titulo, mensagem) => {
+    if ("Notification" in window && Notification.permission === "granted") {
+      new Notification(titulo, {
+        body: mensagem,
+        icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23059669'%3E%3Cpath d='M9.75 3.104v5.714a2.25 2.25 0 0 1-.659 1.591L5 14.5H3a2 2 0 0 1-2-2v-1a2 2 0 0 1 2-2h2l4.091-4.091a2.25 2.25 0 0 1 .659-1.595z'/%3E%3C/svg%3E"
+      });
+    }
+  };
+
+  const adicionarNotificacao = (titulo, descricao, tipo) => {
+    const novaNotificacao = {
+      id: Date.now(),
+      titulo,
+      descricao,
+      tipo,
+      timestamp: new Date(),
+      lida: false,
+      prioridade: (tipo === 'urgente' || tipo === 'ia') ? 'alta' : 'normal'
+    };
+    
+    setNotificacoes(prev => [novaNotificacao, ...prev]);
+    playNotificationSound(tipo);
+    showBrowserNotification(titulo, descricao);
+  };
+
+  const marcarComoLida = (id) => {
+    setNotificacoes(prev => prev.map(n => n.id === id ? {...n, lida: true} : n));
+  };
+
+  const enviarMensagem = () => {
+    if (inputMensagem.trim()) {
+      const novaMensagem = {
+        id: Date.now(),
+        texto: inputMensagem,
+        usuario: 'Médico',
+        timestamp: new Date()
+      };
+      setMensagens(prev => [...prev, novaMensagem]);
+      setInputMensagem('');
+      
+      if (!chatAberto) {
+        adicionarNotificacao('Nova mensagem no chat', inputMensagem.substring(0, 50) + '...', 'mensagem');
+      }
+    }
+  };
+
+  const UrgencyBadge = ({ level }) => {
+    const colors = {
+      alta: 'bg-red-100 text-red-800 border-red-300',
+      media: 'bg-yellow-100 text-yellow-800 border-yellow-300',
+      baixa: 'bg-green-100 text-green-800 border-green-300'
+    };
+    
+    return (
+      <span className={`px-2 py-1 rounded-full text-xs font-medium border ${colors[level]}`}>
+        {level.toUpperCase()}
+      </span>
+    );
+  };
+
+  const renderIAAssistente = () => (
+    <div className="space-y-6">
+      <div className="bg-gradient-to-r from-purple-600 to-blue-600 rounded-xl p-6 text-white">
+        <div className="flex items-center space-x-3 mb-4">
+          <Brain className="h-8 w-8" />
+          <div>
+            <h2 className="text-2xl font-bold">IA Assistente Médico</h2>
+            <p className="text-purple-100">Sistema inteligente de apoio ao diagnóstico</p>
+          </div>
+        </div>
+        
+        <div className="grid grid-cols-3 gap-4 mt-4">
+          <div className="bg-white/20 rounded-lg p-3 text-center">
+            <Stethoscope className="h-6 w-6 mx-auto mb-2" />
+            <div className="text-sm">Análise de Sintomas</div>
+          </div>
+          <div className="bg-white/20 rounded-lg p-3 text-center">
+            <AlertTriangle className="h-6 w-6 mx-auto mb-2" />
+            <div className="text-sm">Triagem de Urgência</div>
+          </div>
+          <div className="bg-white/20 rounded-lg p-3 text-center">
+            <Pill className="h-6 w-6 mx-auto mb-2" />
+            <div className="text-sm">Interações Medicamentosas</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Perfil do Paciente */}
+      <div className="bg-white rounded-xl shadow-lg p-6">
+        <h3 className="text-xl font-semibold mb-4 flex items-center">
+          <User className="h-5 w-5 mr-2" />
+          Perfil do Paciente
+        </h3>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <p><strong>Idade:</strong> {historicoPaciente.idade} anos</p>
+            <p><strong>Sexo:</strong> {historicoPaciente.sexo}</p>
+            <p><strong>Alergias:</strong> {historicoPaciente.alergias.join(', ')}</p>
+          </div>
+          <div>
+            <p><strong>Condições Crônicas:</strong> {historicoPaciente.condicoesCronicas.join(', ')}</p>
+            <p><strong>Medicamentos Atuais:</strong> {historicoPaciente.medicamentosAtuais.join(', ')}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Interface de Análise */}
+      <div className="bg-white rounded-xl shadow-lg p-6">
+        <h3 className="text-xl font-semibold mb-4 flex items-center">
+          <Search className="h-5 w-5 mr-2" />
+          Análise de Sintomas
+        </h3>
+        
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Descreva os sintomas (separados por vírgula):
+            </label>
+            <textarea
+              value={sintomasInput}
+              onChange={(e) => setSintomasInput(e.target.value)}
+              placeholder="Ex: febre, dor de cabeça, tosse, dor no peito..."
+              className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              rows={3}
+            />
+          </div>
+          
+          <button
+            onClick={analisarSintomas}
+            disabled={carregandoIA || !sintomasInput.trim()}
+            className="bg-purple-600 text-white px-6 py-3 rounded-lg hover:bg-purple-700 disabled:opacity-50 flex items-center space-x-2"
+          >
+            {carregandoIA ? (
+              <>
+                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                <span>Analisando...</span>
+              </>
+            ) : (
+              <>
+                <Zap className="h-4 w-4" />
+                <span>Analisar com IA</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Resultados da Análise */}
+      {analiseIA && (
+        <div className="bg-white rounded-xl shadow-lg p-6">
+          <h3 className="text-xl font-semibold mb-4 flex items-center">
+            <Brain className="h-5 w-5 mr-2" />
+            Resultado da Análise IA
+          </h3>
+          
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Urgência e Especialidades */}
+            <div className="space-y-4">
+              <div>
+                <h4 className="font-semibold mb-2">Nível de Urgência</h4>
+                <div className="flex items-center space-x-2">
+                  <UrgencyBadge level={analiseIA.nivelUrgencia} />
+                  <span className="text-sm text-gray-600">Score: {analiseIA.scoreUrgencia}</span>
+                </div>
+              </div>
+              
+              <div>
+                <h4 className="font-semibold mb-2">Especialidades Sugeridas</h4>
+                <div className="flex flex-wrap gap-2">
+                  {analiseIA.especialidades.map((esp, index) => (
+                    <span key={index} className="bg-blue-100 text-blue-800 px-2 py-1 rounded-full text-xs">
+                      {esp}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Diagnósticos Possíveis */}
+            <div>
+              <h4 className="font-semibold mb-2">Diagnósticos Possíveis</h4>
+              {analiseIA.diagnosticosPossiveis.length > 0 ? (
+                <div className="space-y-2">
+                  {analiseIA.diagnosticosPossiveis.map((diag, index) => (
+                    <div key={index} className="border-l-4 border-blue-500 pl-3">
+                      <div className="font-medium">{diag.diagnostico}</div>
+                      <div className="text-sm text-gray-600">Probabilidade: {diag.probabilidade}%</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-gray-500 text-sm">Nenhum padrão específico identificado</p>
+              )}
+            </div>
+          </div>
+
+          {/* Medicamentos Sugeridos */}
+          {analiseIA.medicamentosSugeridos.length > 0 && (
+            <div className="mt-6">
+              <h4 className="font-semibold mb-2 flex items-center">
+                <Pill className="h-4 w-4 mr-1" />
+                Medicamentos Sugeridos
+              </h4>
+              <div className="bg-green-50 border border-green-200 rounded-lg p-3">
+                <ul className="space-y-1">
+                  {analiseIA.medicamentosSugeridos.map((med, index) => (
+                    <li key={index} className="text-sm flex items-center">
+                      <CheckCircle className="h-3 w-3 text-green-500 mr-2 flex-shrink-0" />
+                      {med}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {/* Interações Medicamentosas */}
+          {analiseIA.interacoesMedicamentosas.length > 0 && (
+            <div className="mt-6">
+              <h4 className="font-semibold mb-2 flex items-center text-red-700">
+                <XCircle className="h-4 w-4 mr-1" />
+                Alertas de Interação Medicamentosa
+              </h4>
+              <div className="bg-red-50 border border-red-200 rounded-lg p-3">
+                {analiseIA.interacoesMedicamentosas.map((item, index) => (
+                  <div key={index} className="mb-2 last:mb-0">
+                    <div className="font-medium text-red-800">{item.medicamento}</div>
+                    <div className="text-sm text-red-600">
+                      Interações: {item.interacoes.join(', ')}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Recomendações */}
+          <div className="mt-6">
+            <h4 className="font-semibold mb-2">Recomendações Clínicas</h4>
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+              <ul className="space-y-1">
+                {analiseIA.recomendacoes.map((rec, index) => (
+                  <li key={index} className="text-sm">{rec}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderDashboard = () => (
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className="bg-white rounded-xl shadow-lg p-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium text-gray-600">Pacientes Online</p>
+            <p className="text-3xl font-bold text-gray-900">12</p>
+          </div>
+          <div className="bg-green-100 p-3 rounded-full">
+            <Users className="h-6 w-6 text-green-600" />
+          </div>
+        </div>
+      </div>
+      
+      <div className="bg-white rounded-xl shadow-lg p-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium text-gray-600">Consultas Hoje</p>
+            <p className="text-3xl font-bold text-gray-900">28</p>
+          </div>
+          <div className="bg-blue-100 p-3 rounded-full">
+            <Calendar className="h-6 w-6 text-blue-600" />
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl shadow-lg p-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium text-gray-600">Análises IA</p>
+            <p className="text-3xl font-bold text-gray-900">47</p>
+          </div>
+          <div className="bg-purple-100 p-3 rounded-full">
+            <Brain className="h-6 w-6 text-purple-600" />
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl shadow-lg p-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium text-gray-600">Taxa de Satisfação</p>
+            <p className="text-3xl font-bold text-gray-900">94%</p>
+          </div>
+          <div className="bg-yellow-100 p-3 rounded-full">
+            <Activity className="h-6 w-6 text-yellow-600" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderChat = () => (
+    <div className="bg-white rounded-xl shadow-lg h-96 flex flex-col">
+      <div className="p-4 border-b bg-green-50 rounded-t-xl">
+        <h3 className="font-semibold">Chat com Paciente</h3>
+        <p className="text-sm text-gray-600">
+          {pacienteConectado ? '🟢 João Silva - Conectado' : '🔴 Aguardando conexão...'}
+        </p>
+      </div>
+      
+      <div className="flex-1 p-4 overflow-y-auto space-y-3">
+        {mensagens.map(msg => (
+          <div key={msg.id} className="flex justify-end">
+            <div className="bg-green-500 text-white p-3 rounded-lg max-w-xs">
+              <p className="text-sm">{msg.texto}</p>
+              <span className="text-xs opacity-75">
+                {msg.timestamp.toLocaleTimeString()}
+              </span>
+            </div>
+          </div>
+        ))}
+        
+        {pacienteConectado && mensagens.length === 0 && (
+          <div className="text-center text-gray-500 text-sm">
+            Paciente conectado. Inicie a conversa!
+          </div>
+        )}
+      </div>
+      
+      <div className="p-4 border-t">
+        <div className="flex space-x-2">
+          <input
+            type="text"
+            value={inputMensagem}
+            onChange={(e) => setInputMensagem(e.target.value)}
+            placeholder="Digite sua mensagem..."
+            className="flex-1 p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+            onKeyPress={(e) => e.key === 'Enter' && enviarMensagem()}
+            disabled={!pacienteConectado}
+          />
+          <button
+            onClick={enviarMensagem}
+            disabled={!pacienteConectado || !inputMensagem.trim()}
+            className="bg-green-500 text-white p-2 rounded-lg hover:bg-green-600 disabled:opacity-50"
+          >
+            <MessageCircle className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const notificacoesNaoLidas = notificacoes.filter(n => !n.lida).length;
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      {/* Header */}
+      <header className="bg-white shadow-sm border-b">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center h-16">
+            <div className="flex items-center space-x-4">
+              <div className="bg-green-600 p-2 rounded-lg">
+                <Stethoscope className="h-6 w-6 text-white" />
+              </div>
+              <div>
+                <h1 className="text-xl font-bold text-gray-900">TeleMed Pro</h1>
+                <p className="text-sm text-gray-500">Sistema de Telemedicina com IA</p>
+              </div>
+            </div>
+            
+            <div className="flex items-center space-x-4">
+              <button
+                onClick={() => setMostrarNotificacoes(!mostrarNotificacoes)}
+                className="relative p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg"
+              >
+                <Bell className="h-6 w-6" />
+                {notificacoesNaoLidas > 0 && (
+                  <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center">
+                    {notificacoesNaoLidas}
+                  </span>
+                )}
+              </button>
+              
+              <button
+                onClick={() => setSomAtivo(!somAtivo)}
+                className={`p-2 rounded-lg ${somAtivo ? 'text-green-600 bg-green-100' : 'text-gray-400 bg-gray-100'}`}
+              >
+                🔔
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Painel de Notificações */}
+      {mostrarNotificacoes && (
+        <div className="absolute right-4 top-20 w-96 bg-white rounded-xl shadow-xl border z-50 max-h-96 overflow-y-auto">
+          <div className="p-4 border-b">
+            <div className="flex justify-between items-center">
+              <h3 className="font-semibold">Notificações</h3>
+              <button
+                onClick={() => setSomAtivo(!somAtivo)}
+                className={`p-1 rounded ${somAtivo ? 'text-green-600' : 'text-gray-400'}`}
+              >
+                {somAtivo ? '🔔' : '🔕'}
+              </button>
+            </div>
+          </div>
+          <div className="max-h-80 overflow-y-auto">
+            {notificacoes.length === 0 ? (
+              <p className="p-4 text-gray-500 text-center">Nenhuma notificação</p>
+            ) : (
+              notificacoes.map(notif => (
+                <div
+                  key={notif.id}
+                  onClick={() => marcarComoLida(notif.id)}
+                  className={`p-4 border-b hover:bg-gray-50 cursor-pointer ${
+                    !notif.lida ? 'bg-blue-50' : ''
+                  } ${notif.prioridade === 'alta' ? 'border-l-4 border-red-500' : ''}`}
+                >
+                  <div className="flex justify-between items-start">
+                    <div className="flex-1">
+                      <p className="font-medium text-sm">{notif.titulo}</p>
+                      <p className="text-xs text-gray-600">{notif.descricao}</p>
+                      <p className="text-xs text-gray-400 mt-1">
+                        {notif.timestamp.toLocaleTimeString()}
+                      </p>
+                    </div>
+                    {!notif.lida && <div className="w-2 h-2 bg-blue-500 rounded-full mt-1"></div>}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Navegação */}
+      <nav className="bg-white shadow-sm">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex space-x-8">
+            {[
+              { id: 'dashboard', label: 'Dashboard', icon: Activity },
+              { id: 'ia', label: 'IA Assistente', icon: Brain },
+              { id: 'chat', label: 'Chat', icon: MessageCircle },
+            ].map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  if (tab.id === 'chat') setChatAberto(true);
+                  else setChatAberto(false);
+                }}
+                className={`flex items-center space-x-2 py-4 px-2 border-b-2 font-medium text-sm ${
+                  activeTab === tab.id
+                    ? 'border-green-500 text-green-600'
+                    : 'border-transparent text-gray-500 hover:text-gray-700'
+                }`}
+              >
+                <tab.icon className="h-4 w-4" />
+                <span>{tab.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </nav>
+
+      {/* Conteúdo Principal */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {activeTab === 'dashboard' && renderDashboard()}
+        {activeTab === 'ia' && renderIAAssistente()}
+        {activeTab === 'chat' && renderChat()}
+      </main>
+
+      {/* Botões de Teste */}
+      <div className="fixed bottom-6 right-6 space-y-3">
+        <div className="bg-white rounded-xl shadow-lg p-4">
+          <h4 className="text-sm font-semibold mb-3 text-gray-700">🧪 Testes do Sistema</h4>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => adicionarNotificacao('Teste: Paciente Conectado', 'Simulação de conexão', 'paciente')}
+              className="text-xs bg-blue-500 text-white px-3 py-2 rounded-lg hover:bg-blue-600"
+            >
+              👤 Paciente
+            </button>
+            <button
+              onClick={() => adicionarNotificacao('Teste: Nova Mensagem', 'Simulação de chat', 'mensagem')}
+              className="text-xs bg-green-500 text-white px-3 py-2 rounded-lg hover:bg-green-600"
+            >
+              💬 Chat
+            </button>
+            <button
+              onClick={() => adicionarNotificacao('Teste: Receita Finalizada', 'Simulação MedMed', 'receita')}
+              className="text-xs bg-purple-500 text-white px-3 py-2 rounded-lg hover:bg-purple-600"
+            >
+              💊 Receita
+            </button>
+            <button
+              onClick={() => adicionarNotificacao('Teste: Emergência Médica', 'Simulação urgente', 'urgente')}
+              className="text-xs bg-red-500 text-white px-3 py-2 rounded-lg hover:bg-red-600"
+            >
+              🚨 Urgente
+            </button>
+            <button
+              onClick={() => {
+                setSintomasInput('febre, dor de cabeça, tosse');
+                setActiveTab('ia');
+                setTimeout(() => analisarSintomas(), 500);
+              }}
+              className="text-xs bg-indigo-500 text-white px-3 py-2 rounded-lg hover:bg-indigo-600 col-span-2"
+            >
+              🤖 Teste IA Completo
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default TelemedSystem;

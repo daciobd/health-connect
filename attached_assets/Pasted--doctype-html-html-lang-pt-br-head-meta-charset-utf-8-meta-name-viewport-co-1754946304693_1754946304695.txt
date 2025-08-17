@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Telemed – Atendimento (Estático)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    /* scrollbar suave para os painéis */
+    .nice-scroll::-webkit-scrollbar{width:8px;height:8px}
+    .nice-scroll::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:8px}
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useEffect, useMemo, useRef, useState } = React;
+
+    // Util
+    function formatElapsed(s){const m=Math.floor(s/60);const ss=s%60;return `${m}m ${String(ss).padStart(2,'0')}s`;}
+
+    // Componentes simples
+    function Modal({open,onClose,title,children,actions}){
+      if(!open) return null;
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/40" onClick={onClose}></div>
+          <div className="relative bg-white rounded-2xl shadow-xl w-[92vw] max-w-xl p-5">
+            <div className="text-lg font-semibold mb-2">{title}</div>
+            <div className="text-sm">{children}</div>
+            <div className="mt-4 flex gap-2 justify-end">{actions}</div>
+          </div>
+        </div>
+      );
+    }
+
+    function Drawer({open,onClose,title,children}){
+      return (
+        <div className={`fixed inset-0 z-50 ${open?'':'pointer-events-none'}`}>
+          <div className={`absolute inset-0 bg-black/40 transition-opacity ${open?'opacity-100':'opacity-0'}`} onClick={onClose}></div>
+          <div className={`absolute right-0 top-0 h-full w-full sm:w-[520px] bg-white shadow-2xl transform transition-transform ${open?'translate-x-0':'translate-x-full'}`}>
+            <div className="p-4 border-b flex items-center justify-between">
+              <div className="font-semibold">{title}</div>
+              <button onClick={onClose} className="text-slate-500 hover:text-slate-700">✕</button>
+            </div>
+            <div className="p-4 h-[calc(100%-56px)] overflow-auto nice-scroll">{children}</div>
+          </div>
+        </div>
+      );
+    }
+
+    // ICD mock
+    const ICD = [
+      { code:'F41.1', label:'Transtorno de ansiedade generalizada' },
+      { code:'F41.0', label:'Ataque de pânico (episódio de ansiedade paroxística)' },
+      { code:'F32.1', label:'Episódio depressivo moderado' },
+      { code:'F33.1', label:'Transtorno depressivo recorrente, episódio atual moderado' },
+      { code:'F43.2', label:'Transtornos de adaptação' },
+      { code:'F42',   label:'Transtorno obsessivo-compulsivo' },
+    ];
+
+    function App(){
+      // Paciente
+      const [patient] = useState({ id:'p-1088', name:'Claudio Felipe Montanha Correa', age:36, tag:'Convite', phone:'(11) 99945-1628' });
+      const STORAGE_KEY = `telemed:consult:${patient.id}`;
+
+      // Tempo
+      const [elapsed,setElapsed] = useState(0);
+      useEffect(()=>{const id=setInterval(()=>setElapsed(e=>e+1),1000); return ()=>clearInterval(id)},[]);
+
+      // Estágio
+      const [stage,setStage] = useState('waiting');
+      const stageInfo = {
+        waiting:{label:'Aguardando paciente', cls:'bg-slate-200 text-slate-700'},
+        in_progress:{label:'Consulta em andamento', cls:'bg-emerald-100 text-emerald-700'},
+        paused:{label:'Sala de espera', cls:'bg-amber-100 text-amber-700'},
+        ended:{label:'Finalizada', cls:'bg-rose-100 text-rose-700'},
+      }[stage];
+
+      // UI
+      const [rightOpen,setRightOpen] = useState(true);
+      const [helpOpen,setHelpOpen] = useState(false);
+      const [chatOpen,setChatOpen] = useState(false);
+      const [confirmEndOpen,setConfirmEndOpen] = useState(false);
+      const [signOpen,setSignOpen] = useState(false);
+      const [feedbackOpen,setFeedbackOpen] = useState(false);
+
+      // Form
+      const [chief,setChief] = useState('');
+      const [illness,setIllness] = useState('');
+      const [diag,setDiag] = useState(null);
+      const [diagQuery,setDiagQuery] = useState('');
+      const [showDiag,setShowDiag] = useState(false);
+
+      const [indications,setIndications] = useState('');
+      const [rec,setRec] = useState({ m:false, c:false, i:false });
+      const [alert,setAlert] = useState('');
+      const [inPerson,setInPerson] = useState(false);
+      const [contingency,setContingency] = useState(false);
+
+      const [rxList,setRxList] = useState([]);
+      const [rxDraft,setRxDraft] = useState({ name:'', dose:'', notes:'' });
+
+      const [files,setFiles] = useState([]);
+      const attachRef = useRef(null);
+
+      // Persistência
+      useEffect(()=>{
+        try{ const raw=localStorage.getItem(STORAGE_KEY); if(!raw) return; const d=JSON.parse(raw);
+          setChief(d.chief||''); setIllness(d.illness||''); setDiag(d.diag||null); setIndications(d.indications||'');
+          setRec(d.rec||{m:false,c:false,i:false}); setAlert(d.alert||''); setInPerson(!!d.inPerson); setContingency(!!d.contingency);
+          setRxList(d.rxList||[]); setFiles(d.files||[]); setStage(d.stage||'waiting');
+        }catch{}
+      },[STORAGE_KEY]);
+      useEffect(()=>{
+        const d={chief,illness,diag,indications,rec,alert,inPerson,contingency,rxList,files,stage};
+        localStorage.setItem(STORAGE_KEY,JSON.stringify(d));
+      },[chief,illness,diag,indications,rec,alert,inPerson,contingency,rxList,files,stage,STORAGE_KEY]);
+
+      const canFinalize = chief && illness && diag;
+      const diagOptions = useMemo(()=>{
+        const q=diagQuery.trim().toLowerCase();
+        if(!q) return ICD; return ICD.filter(d=>d.label.toLowerCase().includes(q)||d.code.toLowerCase().includes(q));
+      },[diagQuery]);
+
+      function addRx(){ if(!rxDraft.name) return; setRxList(l=>[...l,rxDraft]); setRxDraft({name:'',dose:'',notes:''}); }
+      function onUpload(e){ const f=e.target.files; if(!f) return; const arr=[...f].map(fi=>({name:fi.name,size:fi.size})); setFiles(l=>[...l,...arr]); }
+      function screenshot(){ alert('Screenshot capturado e salvo (exemplo).'); }
+      function finalize(){ setConfirmEndOpen(false); setStage('ended'); setFeedbackOpen(true); }
+
+      return (
+        <div className="min-h-screen flex flex-col">
+          {/* Topbar */}
+          <div className="border-b bg-white sticky top-0 z-30">
+            <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-7 h-7 rounded-xl bg-blue-600"></div>
+                <div className="text-sm">
+                  <div className="font-semibold leading-tight">
+                    {patient.name} <span className="text-slate-500">, {patient.age} anos</span>
+                    <span className="ml-2 text-xs px-2 py-0.5 rounded bg-slate-100">{patient.tag}</span>
+                  </div>
+                  <div className="text-xs text-slate-500">{patient.phone} • Diretrizes de Cuidados</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 text-sm text-slate-600">
+                <span className={`px-2 py-1 rounded ${stageInfo.cls}`}>{stageInfo.label}</span>
+                <span className="inline-flex items-center gap-1">⏱ <span>Espera: {formatElapsed(elapsed)}</span></span>
+                <button onClick={()=>setStage('in_progress')} className="border px-3 py-1 rounded hover:bg-slate-50">Atender videoconsulta</button>
+              </div>
+            </div>
+          </div>
+
+          {/* Conteúdo */}
+          <div className="max-w-7xl mx-auto w-full p-4 grid grid-cols-12 gap-4 flex-1">
+            {/* Vídeo */}
+            <div className="col-span-12 lg:col-span-7 bg-black rounded-xl overflow-hidden relative">
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="w-16 h-12 rounded-md bg-slate-700"></div>
+              </div>
+              <div className="absolute top-4 left-4 w-36 h-28 bg-slate-800 rounded-md ring-2 ring-white/40"></div>
+
+              <div className="absolute left-4 bottom-4 flex items-center gap-3">
+                <button className="w-12 h-12 rounded-full bg-white/90 hover:bg-white grid place-items-center shadow" title="Anexar documentos" onClick={()=>attachRef.current?.click()}>📎</button>
+                <input ref={attachRef} type="file" multiple className="hidden" onChange={onUpload} />
+
+                <button className="w-12 h-12 rounded-full bg-white/90 hover:bg-white grid place-items-center shadow" title="Sala de espera" onClick={()=>setStage('paused')}>↩️</button>
+                <button className="w-12 h-12 rounded-full bg-white/90 hover:bg-white grid place-items-center shadow" title="Abrir formulário" onClick={()=>setRightOpen(v=>!v)}>✏️</button>
+                <button className="w-12 h-12 rounded-full bg-white/90 hover:bg-white grid place-items-center shadow" title="Screenshot" onClick={screenshot}>📷</button>
+              </div>
+
+              <div className="absolute left-4 right-4 bottom-4 flex items-center gap-3 justify-end">
+                <button className="w-12 h-12 rounded-full bg-red-600 hover:bg-red-700 text-white grid place-items-center shadow" title="Finalizar" onClick={()=>setConfirmEndOpen(true)}>📞✖</button>
+                <button className="w-12 h-12 rounded-full bg-amber-500 hover:bg-amber-600 text-white grid place-items-center shadow" title="Enviar p/ espera" onClick={()=>setStage('paused')}>⏸️</button>
+                <button className="w-12 h-12 rounded-full bg-slate-700 hover:bg-slate-800 text-white grid place-items-center shadow" title="Chat" onClick={()=>setChatOpen(true)}>💬</button>
+              </div>
+
+              <button onClick={()=>setHelpOpen(true)} className="absolute right-4 bottom-4 w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow grid place-items-center" title="Ajuda">?</button>
+            </div>
+
+            {/* Painel direito */}
+            <div className={`col-span-12 lg:col-span-5 transition-all ${rightOpen? 'opacity-100':'opacity-0 pointer-events-none'}`}>
+              <div className="bg-white rounded-2xl shadow p-4 h-[78vh] overflow-auto nice-scroll">
+                <div className="text-sm font-medium mb-2">Registro Profissional</div>
+
+                <label className="text-sm">Queixa Principal *</label>
+                <textarea className="mt-1 w-full border rounded-lg p-2 focus:outline-none focus:ring" rows="3" placeholder="Descreva a queixa principal" value={chief} onChange={e=>setChief(e.target.value)}></textarea>
+
+                <div className="mt-3">
+                  <label className="text-sm">Doença atual *</label>
+                  <textarea className="mt-1 w-full border rounded-lg p-2 focus:outline-none focus:ring" rows="3" placeholder="Contexto recente, evolução, gatilhos" value={illness} onChange={e=>setIllness(e.target.value)}></textarea>
+                </div>
+
+                <div className="mt-3 relative">
+                  <label className="text-sm">Hipótese diagnóstica *</label>
+                  <input className="mt-1 w-full border rounded-lg p-2" placeholder="Comece a digitar (ex.: ansiedade, F41...)" value={diag? `${diag.code} • ${diag.label}`:diagQuery} onChange={e=>{setDiag(null); setDiagQuery(e.target.value); setShowDiag(true);}} onFocus={()=>setShowDiag(true)} />
+                  {showDiag && (
+                    <div className="absolute z-10 left-0 right-0 bg-white border rounded-lg mt-1 max-h-52 overflow-auto nice-scroll">
+                      {diagOptions.length===0 && <div className="px-3 py-2 text-sm text-slate-500">Nenhum resultado</div>}
+                      {diagOptions.map(d=> (
+                        <button key={d.code} className="w-full text-left px-3 py-2 hover:bg-slate-50 text-sm" onClick={()=>{setDiag(d); setShowDiag(false);}}>{d.code} — {d.label}</button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Abas simples */}
+                <div className="mt-4">
+                  <TabGroup tabs={["Conduta","Notas privadas","Exames","Prescrições","Encaminhamento","Arquivos","Contato"]}>
+                    {(active)=> (
+                      <div>
+                        {active===0 && (
+                          <div className="space-y-4">
+                            <div>
+                              <label className="text-sm">Indicações *</label>
+                              <textarea className="mt-1 w-full border rounded-lg p-2" rows="3" placeholder="Descreva a conduta terapêutica" value={indications} onChange={e=>setIndications(e.target.value)}></textarea>
+                            </div>
+                            <div>
+                              <label className="text-sm">Recorrências de atendimento</label>
+                              <div className="mt-2 flex flex-col gap-2 text-sm">
+                                <label className="inline-flex items-center gap-2"><input type="checkbox" checked={rec.m} onChange={e=>setRec(r=>({...r,m:e.target.checked}))}/> Severidade de agravo em saúde mental</label>
+                                <label className="inline-flex items-center gap-2"><input type="checkbox" checked={rec.c} onChange={e=>setRec(r=>({...r,c:e.target.checked}))}/> Complexidade de perfil clínico ou social</label>
+                                <label className="inline-flex items-center gap-2"><input type="checkbox" checked={rec.i} onChange={e=>setRec(r=>({...r,i:e.target.checked}))}/> Inconsistências de queixas clínicas</label>
+                              </div>
+                            </div>
+                            <div>
+                              <label className="text-sm inline-flex items-center gap-2">Sinais de alerta <span className="text-rose-600">⚠️</span></label>
+                              <input className="mt-1 w-full border rounded-lg p-2" placeholder="Descreva se houver (ex.: ideação suicida, dor torácica, etc.)" value={alert} onChange={e=>setAlert(e.target.value)} />
+                            </div>
+                            <div className="flex items-center gap-6 text-sm">
+                              <label className="inline-flex items-center gap-2"><input type="checkbox" checked={inPerson} onChange={e=>setInPerson(e.target.checked)}/> Indicar consulta presencial</label>
+                              <label className="inline-flex items-center gap-2"><input type="checkbox" checked={contingency} onChange={e=>setContingency(e.target.checked)}/> Consulta de contingência</label>
+                            </div>
+                          </div>
+                        )}
+
+                        {active===1 && (
+                          <textarea className="w-full min-h-[160px] border rounded-lg p-2" placeholder="Anotações privadas (não visíveis ao paciente)"></textarea>
+                        )}
+
+                        {active===2 && (
+                          <div className="space-y-2 text-sm text-slate-500">(Lista de solicitações de exame aparecerá aqui)</div>
+                        )}
+
+                        {active===3 && (
+                          <div className="space-y-3">
+                            <div className="grid md:grid-cols-3 gap-3">
+                              <input className="border rounded-lg p-2" placeholder="Medicamento (ex.: Sertralina)" value={rxDraft.name} onChange={e=>setRxDraft({...rxDraft,name:e.target.value})} />
+                              <input className="border rounded-lg p-2" placeholder="Dose (ex.: 50mg)" value={rxDraft.dose} onChange={e=>setRxDraft({...rxDraft,dose:e.target.value})} />
+                              <input className="border rounded-lg p-2" placeholder="Indicação (ex.: 1 cp/dia, manhã)" value={rxDraft.notes} onChange={e=>setRxDraft({...rxDraft,notes:e.target.value})} />
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button onClick={addRx} className="px-3 py-1.5 rounded bg-slate-900 text-white text-sm">Adicionar</button>
+                              <button onClick={()=>setSignOpen(true)} className="px-3 py-1.5 rounded border text-sm">Assinatura/Receita</button>
+                            </div>
+                            <div className="overflow-auto nice-scroll">
+                              <table className="w-full text-sm">
+                                <thead>
+                                  <tr className="text-left text-slate-500">
+                                    <th className="p-2">Descrição do produto</th>
+                                    <th className="p-2">Indicações</th>
+                                    <th className="p-2 w-12"></th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {rxList.length===0 && (
+                                    <tr><td colSpan="3" className="p-2 text-slate-500">Nenhum item na prescrição.</td></tr>
+                                  )}
+                                  {rxList.map((r,i)=> (
+                                    <tr key={i} className="border-t">
+                                      <td className="p-2">{r.name}{r.dose?`, ${r.dose}`:''}</td>
+                                      <td className="p-2">{r.notes}</td>
+                                      <td className="p-2 text-right"><button className="text-rose-600" onClick={()=>setRxList(l=>l.filter((_,idx)=>idx!==i))}>Remover</button></td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
+
+                        {active===4 && (
+                          <div className="space-y-3">
+                            <div className="grid md:grid-cols-2 gap-3">
+                              <input className="border rounded-lg p-2" placeholder="Profissional/Especialidade" />
+                              <input className="border rounded-lg p-2" placeholder="Motivo do encaminhamento" />
+                            </div>
+                            <button className="px-3 py-1.5 rounded bg-slate-900 text-white text-sm">Gerar encaminhamento</button>
+                          </div>
+                        )}
+
+                        {active===5 && (
+                          <div>
+                            <input type="file" multiple onChange={onUpload} />
+                            <ul className="mt-2 text-sm">
+                              {files.length===0 && <li className="text-slate-500">Nenhum arquivo enviado/recebido.</li>}
+                              {files.map((f,i)=> <li key={i} className="py-1">⬆️ {f.name} <span className="text-slate-500">({Math.round(f.size/1024)} KB)</span></li>)}
+                            </ul>
+                          </div>
+                        )}
+
+                        {active===6 && (
+                          <div>
+                            <textarea className="w-full border rounded-lg p-2" placeholder="Mensagem para o paciente"></textarea>
+                            <div className="text-right mt-2"><button className="px-3 py-1.5 rounded bg-slate-900 text-white text-sm">Enviar mensagem</button></div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </TabGroup>
+                </div>
+
+                <div className="pt-3 mt-4 border-t flex items-center justify-between">
+                  {!canFinalize && <div className="text-sm text-sky-700">⚠️ A atenção não pode ser finalizada — preencha Queixa, Doença atual e Hipótese diagnóstica.</div>}
+                  <div className="flex items-center gap-2">
+                    {stage==='paused' && <button className="px-3 py-1.5 rounded border" onClick={()=>setStage('in_progress')}>Retomar consulta</button>}
+                    <button disabled={!canFinalize} onClick={()=>setConfirmEndOpen(true)} className={`px-3 py-1.5 rounded text-white ${canFinalize?'bg-rose-600 hover:bg-rose-700':'bg-rose-300 cursor-not-allowed'}`}>Finalizar o atendimento</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Modais & Drawers */}
+          <Modal open={confirmEndOpen} onClose={()=>setConfirmEndOpen(false)} title="Tem certeza que deseja finalizar a atenção?" actions={[
+            <button key="c" className="px-3 py-1.5 rounded border" onClick={()=>setConfirmEndOpen(false)}>Cancelar</button>,
+            <button key="o" className="px-3 py-1.5 rounded bg-rose-600 text-white" onClick={finalize}>OK</button>
+          ]}>
+            Você ainda poderá emitir receita e salvar o registro. Confirme para encerrar a sessão de vídeo.
+          </Modal>
+
+          <Modal open={signOpen} onClose={()=>setSignOpen(false)} title="Assinatura de documento" actions={[
+            <button key="s" className="px-3 py-1.5 rounded bg-amber-600 text-white" onClick={()=>setSignOpen(false)}>Continuar sem assinar</button>
+          ]}>
+            <div className="grid sm:grid-cols-2 gap-3 mt-2">
+              <button className="h-20 rounded border">Certificado em nuvem</button>
+              <button className="h-20 rounded border">Certificado local</button>
+            </div>
+          </Modal>
+
+          <Drawer open={helpOpen} onClose={()=>setHelpOpen(false)} title="DOC • Ajuda">
+            <input className="w-full border rounded-lg p-2" placeholder="O que você está procurando?" />
+            <div className="border rounded-xl p-4 bg-slate-50 mt-3">
+              <div className="text-sm font-medium mb-2">Iniciar atendimento</div>
+              <button className="px-3 py-1.5 rounded bg-slate-900 text-white text-sm">Iniciar conversa</button>
+            </div>
+          </Drawer>
+
+          <Drawer open={chatOpen} onClose={()=>setChatOpen(false)} title="Chat com o paciente">
+            <div className="h-64 border rounded-xl p-3 bg-white overflow-auto text-sm space-y-2">
+              <div className="text-slate-500">(Histórico vazio)</div>
+            </div>
+            <div className="mt-3 flex gap-2">
+              <input className="flex-1 border rounded-lg p-2" placeholder="Digite sua mensagem" />
+              <button className="px-3 py-1.5 rounded bg-slate-900 text-white text-sm">Enviar</button>
+            </div>
+          </Drawer>
+
+          <Modal open={feedbackOpen} onClose={()=>setFeedbackOpen(false)} title="Você finalizou o atendimento" actions={[
+            <button key="s" className="px-3 py-1.5 rounded bg-slate-900 text-white" onClick={()=>setFeedbackOpen(false)}>Seguir atendendo</button>
+          ]}>
+            <div className="grid md:grid-cols-2 gap-6 mt-1">
+              <div className="space-y-3">
+                <div className="text-sm font-medium">Dificuldades na interação com o paciente?</div>
+                <textarea className="w-full border rounded-lg p-2" placeholder="Especifique as dificuldades"></textarea>
+                <div className="text-sm font-medium">Inconvenientes com a plataforma?</div>
+                <div className="space-y-2 text-sm">
+                  <label className="inline-flex items-center gap-2"><input type="checkbox"/> Qualidade do áudio</label>
+                  <label className="inline-flex items-center gap-2"><input type="checkbox"/> Qualidade do vídeo</label>
+                  <label className="inline-flex items-center gap-2"><input type="checkbox"/> Sistema lento</label>
+                  <label className="inline-flex items-center gap-2"><input type="checkbox"/> Outros</label>
+                </div>
+                <textarea className="w-full border rounded-lg p-2" placeholder="Observações"></textarea>
+              </div>
+              <div className="space-y-2">
+                <div className="text-sm font-medium">Como o paciente avaliou o atendimento (exemplo)?</div>
+                <div className="text-2xl">★★★★★</div>
+                <div className="text-sm text-slate-500">(Tela de avaliação do paciente é apresentada no app do paciente.)</div>
+              </div>
+            </div>
+          </Modal>
+        </div>
+      );
+    }
+
+    function TabGroup({tabs,children}){
+      const [active,setActive] = useState(0);
+      return (
+        <div>
+          <div className="grid grid-cols-7 gap-1 bg-slate-100 rounded-lg p-1 text-sm">
+            {tabs.map((t,i)=> (
+              <button key={t} onClick={()=>setActive(i)} className={`px-2 py-1.5 rounded ${active===i?'bg-white shadow':''}`}>{t}</button>
+            ))}
+          </div>
+          <div className="mt-3">{children(active)}</div>
+        </div>
+      )
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

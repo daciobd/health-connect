@@ -1,0 +1,1111 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  Paperclip, Undo2, Pencil, Camera, PhoneOff, Clock3, MessagesSquare, HelpCircle,
+  Plus, Trash2, FileText, ShieldAlert, Mic, MicOff, Video, VideoOff, Settings,
+  Star, AlertTriangle, CheckCircle, User, Stethoscope, Phone, Send, Save, Lock
+} from "lucide-react";
+
+const ICD_SAMPLES = [
+  { code: "F41.1", label: "Transtorno de ansiedade generalizada" },
+  { code: "F41.0", label: "Ataque de pânico" },
+  { code: "F32.1", label: "Episódio depressivo moderado" },
+  { code: "F33.1", label: "Transtorno depressivo recorrente" },
+  { code: "F43.2", label: "Transtornos de adaptação" },
+  { code: "R50", label: "Febre não especificada" }
+];
+
+const EXAM_TEMPLATES = [
+  {
+    name: "Hemograma completo",
+    category: "Laboratorial",
+    instructions: "Jejum de 8-12 horas. Coleta preferencialmente pela manhã.",
+    preparation: "Não fazer exercícios físicos intensos 24h antes",
+    urgency: "routine"
+  },
+  {
+    name: "Glicemia de jejum",
+    category: "Laboratorial", 
+    instructions: "Jejum rigoroso de 8-12 horas. Apenas água permitida.",
+    preparation: "Suspender medicamentos conforme orientação médica",
+    urgency: "routine"
+  },
+  {
+    name: "TSH + T4 livre",
+    category: "Laboratorial",
+    instructions: "Jejum de 4 horas. Coleta preferencialmente pela manhã.",
+    preparation: "Informar uso de medicamentos para tireoide",
+    urgency: "routine"
+  },
+  {
+    name: "Creatinina + Ureia",
+    category: "Laboratorial",
+    instructions: "Jejum de 8 horas. Manter hidratação normal.",
+    preparation: "Evitar exercícios intensos 48h antes",
+    urgency: "routine"
+  },
+  {
+    name: "Eletrocardiograma (ECG)",
+    category: "Cardiológico",
+    instructions: "Não é necessário jejum. Usar roupas confortáveis.",
+    preparation: "Evitar cafeína 2h antes. Manter medicações habituais",
+    urgency: "routine"
+  },
+  {
+    name: "Raio-X de Tórax",
+    category: "Imagem",
+    instructions: "Não é necessário jejum. Retirar objetos metálicos.",
+    preparation: "Informar sobre gravidez se aplicável",
+    urgency: "routine"
+  },
+  {
+    name: "Ecocardiograma",
+    category: "Cardiológico",
+    instructions: "Não é necessário jejum. Usar roupas confortáveis.",
+    preparation: "Manter medicações habituais. Trazer exames anteriores",
+    urgency: "priority"
+  },
+  {
+    name: "Ultrassom Abdome Total",
+    category: "Imagem",
+    instructions: "Jejum de 8 horas. Bexiga cheia (tomar 4 copos d'água 1h antes).",
+    preparation: "Não mascar chicletes ou balas. Evitar refrigerantes",
+    urgency: "routine"
+  },
+  {
+    name: "Mamografia",
+    category: "Imagem",
+    instructions: "Agendar para 1ª semana após menstruação. Não usar desodorante.",
+    preparation: "Trazer exames anteriores. Usar blusa com abertura frontal",
+    urgency: "routine"
+  },
+  {
+    name: "Teste Ergométrico",
+    category: "Cardiológico",
+    instructions: "Jejum de 2 horas. Usar roupas e tênis para exercício.",
+    preparation: "Suspender betabloqueadores 48h antes (conforme orientação)",
+    urgency: "priority"
+  }
+];
+
+function formatElapsed(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}m ${s.toString().padStart(2, "0")}s`;
+}
+
+export default function TelemedEvolvedSystem() {
+  const [patient] = useState({
+    name: "Claudio Felipe Montanha Correa",
+    age: 36,
+    phone: "(11) 99945-1628",
+    plan: "Particular"
+  });
+
+  const [elapsed, setElapsed] = useState(0);
+  const [consultationStatus, setConsultationStatus] = useState("waiting");
+  const [micEnabled, setMicEnabled] = useState(true);
+  const [videoEnabled, setVideoEnabled] = useState(true);
+  const [isRecording, setIsRecording] = useState(false);
+
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [rightPanelWidth, setRightPanelWidth] = useState("40%");
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [confirmEndOpen, setConfirmEndOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+
+  const [chiefComplaint, setChiefComplaint] = useState("");
+  const [currentIllness, setCurrentIllness] = useState("");
+  const [diagnosis, setDiagnosis] = useState(null);
+  const [diagnosisQuery, setDiagnosisQuery] = useState("");
+  const [showDiagList, setShowDiagList] = useState(false);
+  const [indications, setIndications] = useState("");
+
+  const [recurrence, setRecurrence] = useState({
+    mentalSeverity: false,
+    clinicalComplexity: false,
+    complaintInconsistency: false
+  });
+  const [alertSigns, setAlertSigns] = useState("");
+  const [inPerson, setInPerson] = useState(false);
+  const [contingency, setContingency] = useState(false);
+
+  const [examList, setExamList] = useState([]);
+  const [examDraft, setExamDraft] = useState({
+    name: "",
+    urgency: "routine",
+    customInstructions: "",
+    selectedTemplate: null
+  });
+  const [rxList, setRxList] = useState([]);
+  const [rxDraft, setRxDraft] = useState({ name: "", dose: "", indication: "" });
+
+  const [chatMessages, setChatMessages] = useState([]);
+  const [newMessage, setNewMessage] = useState("");
+  const [validationErrors, setValidationErrors] = useState([]);
+
+  useEffect(() => {
+    if (consultationStatus === "active" || consultationStatus === "waiting") {
+      const id = setInterval(() => setElapsed(e => e + 1), 1000);
+      return () => clearInterval(id);
+    }
+  }, [consultationStatus]);
+
+  useEffect(() => {
+    const errors = [];
+    if (!chiefComplaint.trim()) errors.push("Queixa principal é obrigatória");
+    if (!currentIllness.trim()) errors.push("Doença atual é obrigatória");
+    if (!diagnosis) errors.push("Hipótese diagnóstica é obrigatória");
+    if (!indications.trim()) errors.push("Indicações/conduta é obrigatória");
+    setValidationErrors(errors);
+  }, [chiefComplaint, currentIllness, diagnosis, indications]);
+
+  const canFinalize = validationErrors.length === 0;
+
+  const diagOptions = useMemo(() => {
+    if (!diagnosisQuery) return ICD_SAMPLES.slice(0, 4);
+    const q = diagnosisQuery.toLowerCase();
+    return ICD_SAMPLES.filter(
+      d => d.label.toLowerCase().includes(q) || d.code.toLowerCase().includes(q)
+    );
+  }, [diagnosisQuery]);
+
+  function startConsultation() {
+    setConsultationStatus("active");
+    setElapsed(0);
+  }
+
+  function handleScreenshot() {
+    alert("Screenshot capturado com sucesso!");
+  }
+
+  function addExam() {
+    if (!examDraft.name.trim()) return;
+    
+    const newExam = {
+      id: Date.now(),
+      name: examDraft.name,
+      urgency: examDraft.urgency,
+      customInstructions: examDraft.customInstructions,
+      template: examDraft.selectedTemplate,
+      dateRequested: new Date()
+    };
+    
+    setExamList(prev => [...prev, newExam]);
+    setExamDraft({
+      name: "",
+      urgency: "routine", 
+      customInstructions: "",
+      selectedTemplate: null
+    });
+  }
+
+  function selectExamTemplate(template) {
+    setExamDraft({
+      name: template.name,
+      urgency: template.urgency,
+      customInstructions: "",
+      selectedTemplate: template
+    });
+  }
+
+  function addMedication() {
+    if (!rxDraft.name.trim()) return;
+    setRxList(prev => [...prev, { id: Date.now(), ...rxDraft }]);
+    setRxDraft({ name: "", dose: "", indication: "" });
+  }
+
+  function sendChatMessage() {
+    if (!newMessage.trim()) return;
+    setChatMessages(prev => [...prev, {
+      id: Date.now(),
+      sender: "doctor",
+      message: newMessage,
+      timestamp: new Date()
+    }]);
+    setNewMessage("");
+  }
+
+  function finalizeConsultation() {
+    if (!canFinalize) {
+      alert("Por favor, preencha todos os campos obrigatórios.");
+      return;
+    }
+    setConsultationStatus("ended");
+    setConfirmEndOpen(false);
+    setFeedbackOpen(true);
+  }
+
+  const videoAreaWidth = rightPanelOpen ? `calc(100% - ${rightPanelWidth})` : '100%';
+
+  return (
+    <TooltipProvider>
+      <div className="min-h-screen bg-slate-50 flex flex-col">
+        {/* Header */}
+        <div className="border-b bg-white sticky top-0 z-30 shadow-sm">
+          <div className="px-4 py-3">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center text-white font-semibold">
+                  CF
+                </div>
+                <div className="text-sm">
+                  <div className="font-semibold flex items-center gap-2">
+                    {patient.name}
+                    <span className="text-slate-500">, {patient.age} anos</span>
+                    <Badge variant="secondary">Convite</Badge>
+                  </div>
+                  <div className="text-xs text-slate-500 flex items-center gap-3">
+                    <span className="flex items-center gap-1">
+                      <Phone className="w-3 h-3" />
+                      {patient.phone}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Stethoscope className="w-3 h-3" />
+                      {patient.plan}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-2 text-sm">
+                  <div className={`w-2 h-2 rounded-full ${
+                    consultationStatus === "active" ? "bg-green-500" :
+                    consultationStatus === "waiting" ? "bg-blue-500" : "bg-gray-500"
+                  }`} />
+                  <span className="font-medium">
+                    {consultationStatus === "waiting" ? "Aguardando" :
+                     consultationStatus === "active" ? "Em atendimento" : "Finalizado"}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 text-sm text-slate-600">
+                  <Clock3 className="w-4 h-4" />
+                  <span>{formatElapsed(elapsed)}</span>
+                </div>
+
+                {consultationStatus === "waiting" && (
+                  <Button onClick={startConsultation} size="sm">
+                    Iniciar Consulta
+                  </Button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setRightPanelOpen(!rightPanelOpen)}
+                >
+                  <Pencil className="w-4 h-4 mr-2" />
+                  Formulário
+                </Button>
+                
+                <Select value={rightPanelWidth} onValueChange={setRightPanelWidth}>
+                  <SelectTrigger className="w-20 h-8">
+                    <Settings className="w-3 h-3" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="33%">33%</SelectItem>
+                    <SelectItem value="40%">40%</SelectItem>
+                    <SelectItem value="50%">50%</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Conteúdo principal */}
+        <div className="flex-1 flex overflow-hidden">
+          {/* Área de vídeo */}
+          <div style={{ width: videoAreaWidth }} className="transition-all duration-300">
+            <Card className="h-full rounded-none border-0">
+              <CardContent className="p-0 h-full relative bg-gradient-to-br from-slate-900 to-slate-800">
+                {/* Video principal */}
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <div className="text-center text-white/60">
+                    <Video className="w-16 h-16 mx-auto mb-4" />
+                    <div className="text-lg font-medium">Aguardando paciente</div>
+                    <div className="text-sm">Sala: #ABC123</div>
+                  </div>
+                </div>
+
+                {/* Self video */}
+                <div className="absolute top-4 right-4 w-40 h-28 bg-slate-700 rounded-lg ring-2 ring-white/20">
+                  <div className="w-full h-full flex items-center justify-center text-white/60">
+                    <User className="w-6 h-6" />
+                  </div>
+                  {!videoEnabled && (
+                    <div className="absolute inset-0 bg-black/80 flex items-center justify-center">
+                      <VideoOff className="w-5 h-5 text-white" />
+                    </div>
+                  )}
+                </div>
+
+                {/* Recording indicator */}
+                {isRecording && (
+                  <div className="absolute top-4 left-4 bg-red-600 text-white px-3 py-1 rounded-full text-sm flex items-center gap-2">
+                    <div className="w-2 h-2 bg-white rounded-full animate-pulse" />
+                    REC
+                  </div>
+                )}
+
+                {/* Media controls */}
+                <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 flex gap-3">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        size="icon"
+                        className={`w-12 h-12 rounded-full ${micEnabled ? "bg-slate-700" : "bg-red-600"}`}
+                        onClick={() => setMicEnabled(!micEnabled)}
+                      >
+                        {micEnabled ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{micEnabled ? "Desativar mic" : "Ativar mic"}</TooltipContent>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        size="icon"
+                        className={`w-12 h-12 rounded-full ${videoEnabled ? "bg-slate-700" : "bg-red-600"}`}
+                        onClick={() => setVideoEnabled(!videoEnabled)}
+                      >
+                        {videoEnabled ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{videoEnabled ? "Desativar vídeo" : "Ativar vídeo"}</TooltipContent>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        size="icon"
+                        className={`w-12 h-12 rounded-full ${isRecording ? "bg-red-600" : "bg-slate-700"}`}
+                        onClick={() => setIsRecording(!isRecording)}
+                      >
+                        <div className={`w-3 h-3 ${isRecording ? "rounded-sm bg-white" : "rounded-full bg-red-500"}`} />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{isRecording ? "Parar gravação" : "Gravar"}</TooltipContent>
+                  </Tooltip>
+                </div>
+
+                {/* Action controls */}
+                <div className="absolute bottom-6 left-6 flex gap-3">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button size="icon" className="w-12 h-12 rounded-full bg-white/10 backdrop-blur-sm">
+                        <Paperclip className="w-5 h-5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Anexar</TooltipContent>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button size="icon" className="w-12 h-12 rounded-full bg-white/10 backdrop-blur-sm" onClick={handleScreenshot}>
+                        <Camera className="w-5 h-5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Screenshot</TooltipContent>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button size="icon" className="w-12 h-12 rounded-full bg-white/10 backdrop-blur-sm" onClick={() => setChatOpen(true)}>
+                        <MessagesSquare className="w-5 h-5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Chat</TooltipContent>
+                  </Tooltip>
+                </div>
+
+                {/* End controls */}
+                <div className="absolute bottom-6 right-6 flex gap-3">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button size="icon" className="w-12 h-12 rounded-full bg-amber-600">
+                        <Undo2 className="w-5 h-5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Sala de espera</TooltipContent>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button 
+                        size="icon" 
+                        className="w-12 h-12 rounded-full bg-red-600"
+                        onClick={() => setConfirmEndOpen(true)}
+                      >
+                        <PhoneOff className="w-5 h-5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Finalizar</TooltipContent>
+                  </Tooltip>
+                </div>
+
+                {/* Help button */}
+                <button
+                  onClick={() => setHelpOpen(true)}
+                  className="absolute top-6 left-6 w-10 h-10 rounded-full bg-blue-600 text-white shadow-xl flex items-center justify-center"
+                >
+                  <HelpCircle className="w-5 h-5" />
+                </button>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Right panel */}
+          {rightPanelOpen && (
+            <div className="border-l bg-white overflow-hidden" style={{ width: rightPanelWidth }}>
+              <div className="h-full flex flex-col">
+                <div className="border-b p-4 bg-slate-50">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold">Registro do Atendimento</h3>
+                    <Button variant="ghost" size="sm" onClick={() => setRightPanelOpen(false)}>
+                      ✕
+                    </Button>
+                  </div>
+                  
+                  {validationErrors.length > 0 && (
+                    <Alert className="mt-3 border-amber-200 bg-amber-50">
+                      <AlertTriangle className="h-4 w-4 text-amber-600" />
+                      <AlertDescription className="text-amber-800">
+                        {validationErrors.length} campo(s) obrigatório(s)
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                  <div>
+                    <Label className="text-sm font-medium flex items-center gap-2">
+                      Queixa Principal *
+                      {!chiefComplaint && <div className="w-2 h-2 bg-red-500 rounded-full" />}
+                    </Label>
+                    <Textarea
+                      placeholder="Motivo da consulta"
+                      value={chiefComplaint}
+                      onChange={(e) => setChiefComplaint(e.target.value)}
+                      className="mt-1"
+                    />
+                  </div>
+
+                  <div>
+                    <Label className="text-sm font-medium flex items-center gap-2">
+                      História da Doença Atual *
+                      {!currentIllness && <div className="w-2 h-2 bg-red-500 rounded-full" />}
+                    </Label>
+                    <Textarea
+                      placeholder="Evolução dos sintomas"
+                      value={currentIllness}
+                      onChange={(e) => setCurrentIllness(e.target.value)}
+                      className="mt-1"
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <Label className="text-sm font-medium flex items-center gap-2">
+                      Hipótese Diagnóstica *
+                      {!diagnosis && <div className="w-2 h-2 bg-red-500 rounded-full" />}
+                    </Label>
+                    <Input
+                      placeholder="Digite CID (ex: F41)"
+                      value={diagnosis ? `${diagnosis.code} - ${diagnosis.label}` : diagnosisQuery}
+                      onChange={(e) => {
+                        if (!diagnosis) {
+                          setDiagnosisQuery(e.target.value);
+                          setShowDiagList(true);
+                        }
+                      }}
+                      onFocus={() => !diagnosis && setShowDiagList(true)}
+                      className="mt-1"
+                    />
+                    {diagnosis && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="absolute right-1 top-7 h-8"
+                        onClick={() => {
+                          setDiagnosis(null);
+                          setDiagnosisQuery("");
+                        }}
+                      >
+                        ✕
+                      </Button>
+                    )}
+                    
+                    {showDiagList && !diagnosis && (
+                      <div className="absolute top-full left-0 right-0 bg-white border rounded-lg shadow-lg max-h-48 overflow-auto z-20 mt-1">
+                        {diagOptions.map((d) => (
+                          <button
+                            key={d.code}
+                            className="w-full text-left px-3 py-2 hover:bg-slate-50 text-sm border-b last:border-b-0"
+                            onClick={() => {
+                              setDiagnosis(d);
+                              setShowDiagList(false);
+                            }}
+                          >
+                            <div className="font-medium text-blue-600">{d.code}</div>
+                            <div className="text-slate-700">{d.label}</div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <Separator />
+
+                  <Tabs defaultValue="conduta" className="w-full">
+                    <TabsList className="grid grid-cols-3 w-full">
+                      <TabsTrigger value="conduta" className="text-xs">Conduta</TabsTrigger>
+                      <TabsTrigger value="exames" className="text-xs">Exames</TabsTrigger>
+                      <TabsTrigger value="receitas" className="text-xs">Receitas</TabsTrigger>
+                    </TabsList>
+
+                    <TabsContent value="conduta" className="space-y-4 mt-4">
+                      <div>
+                        <Label className="text-sm font-medium flex items-center gap-2">
+                          Conduta Terapêutica *
+                          {!indications && <div className="w-2 h-2 bg-red-500 rounded-full" />}
+                        </Label>
+                        <Textarea
+                          placeholder="Orientações e tratamento"
+                          value={indications}
+                          onChange={(e) => setIndications(e.target.value)}
+                          className="mt-1"
+                        />
+                      </div>
+
+                      <div>
+                        <Label className="text-sm font-medium mb-2 block">Complexidade</Label>
+                        <div className="space-y-2">
+                          <label className="flex items-center gap-2 text-sm">
+                            <Switch
+                              checked={recurrence.mentalSeverity}
+                              onCheckedChange={(checked) => 
+                                setRecurrence(prev => ({...prev, mentalSeverity: checked}))
+                              }
+                            />
+                            Agravo em saúde mental
+                          </label>
+                          <label className="flex items-center gap-2 text-sm">
+                            <Switch
+                              checked={recurrence.clinicalComplexity}
+                              onCheckedChange={(checked) => 
+                                setRecurrence(prev => ({...prev, clinicalComplexity: checked}))
+                              }
+                            />
+                            Complexidade clínica
+                          </label>
+                          <label className="flex items-center gap-2 text-sm">
+                            <Switch
+                              checked={recurrence.complaintInconsistency}
+                              onCheckedChange={(checked) => 
+                                setRecurrence(prev => ({...prev, complaintInconsistency: checked}))
+                              }
+                            />
+                            Inconsistência de queixas
+                          </label>
+                        </div>
+                      </div>
+
+                      <div>
+                        <Label className="text-sm font-medium flex items-center gap-2">
+                          <ShieldAlert className="w-4 h-4 text-red-500" />
+                          Sinais de Alerta
+                        </Label>
+                        <Input
+                          placeholder="Ex: ideação suicida, dor torácica..."
+                          value={alertSigns}
+                          onChange={(e) => setAlertSigns(e.target.value)}
+                          className="mt-1"
+                        />
+                      </div>
+
+                      <div className="flex gap-4">
+                        <label className="flex items-center gap-2 text-sm">
+                          <Switch checked={inPerson} onCheckedChange={setInPerson} />
+                          Consulta presencial
+                        </label>
+                        <label className="flex items-center gap-2 text-sm">
+                          <Switch checked={contingency} onCheckedChange={setContingency} />
+                          Contingência
+                        </label>
+                      </div>
+                    </TabsContent>
+
+                    <TabsContent value="exames" className="space-y-4 mt-4">
+                      {/* Seleção de Template */}
+                      <div>
+                        <Label className="text-sm font-medium mb-2 block">Templates de Exames Comuns</Label>
+                        <div className="grid grid-cols-1 gap-2 max-h-32 overflow-y-auto border rounded-lg p-2">
+                          {EXAM_TEMPLATES.map((template, index) => (
+                            <button
+                              key={index}
+                              className="text-left p-2 hover:bg-blue-50 rounded text-sm border-b last:border-b-0"
+                              onClick={() => selectExamTemplate(template)}
+                            >
+                              <div className="flex items-center justify-between">
+                                <div>
+                                  <div className="font-medium">{template.name}</div>
+                                  <div className="text-xs text-slate-500">{template.category}</div>
+                                </div>
+                                <div className={`px-2 py-1 rounded text-xs ${
+                                  template.urgency === 'urgent' ? 'bg-red-100 text-red-700' :
+                                  template.urgency === 'priority' ? 'bg-yellow-100 text-yellow-700' :
+                                  'bg-green-100 text-green-700'
+                                }`}>
+                                  {template.urgency === 'urgent' ? 'Urgente' :
+                                   template.urgency === 'priority' ? 'Prioritário' : 'Rotina'}
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Formulário de Exame */}
+                      <div className="space-y-3">
+                        <div>
+                          <Label className="text-sm font-medium">Nome do Exame</Label>
+                          <Input
+                            placeholder="Digite ou selecione um template acima"
+                            value={examDraft.name}
+                            onChange={(e) => setExamDraft({...examDraft, name: e.target.value})}
+                            className="mt-1"
+                          />
+                        </div>
+
+                        <div>
+                          <Label className="text-sm font-medium">Prioridade</Label>
+                          <Select 
+                            value={examDraft.urgency} 
+                            onValueChange={(value) => setExamDraft({...examDraft, urgency: value})}
+                          >
+                            <SelectTrigger className="mt-1">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="routine">
+                                <div className="flex items-center gap-2">
+                                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                                  Rotina (até 30 dias)
+                                </div>
+                              </SelectItem>
+                              <SelectItem value="priority">
+                                <div className="flex items-center gap-2">
+                                  <div className="w-2 h-2 bg-yellow-500 rounded-full"></div>
+                                  Prioritário (até 7 dias)
+                                </div>
+                              </SelectItem>
+                              <SelectItem value="urgent">
+                                <div className="flex items-center gap-2">
+                                  <div className="w-2 h-2 bg-red-500 rounded-full"></div>
+                                  Urgente (24-48 horas)
+                                </div>
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div>
+                          <Label className="text-sm font-medium">Instruções Adicionais</Label>
+                          <Textarea
+                            placeholder="Instruções específicas para este paciente..."
+                            value={examDraft.customInstructions}
+                            onChange={(e) => setExamDraft({...examDraft, customInstructions: e.target.value})}
+                            className="mt-1 h-16"
+                          />
+                        </div>
+
+                        <Button onClick={addExam} className="w-full" disabled={!examDraft.name.trim()}>
+                          <Plus className="w-4 h-4 mr-2" />
+                          Adicionar Exame
+                        </Button>
+                      </div>
+
+                      {/* Lista de Exames Solicitados */}
+                      <div>
+                        <Label className="text-sm font-medium mb-2 block">Exames Solicitados</Label>
+                        <div className="space-y-2">
+                          {examList.length === 0 ? (
+                            <div className="text-sm text-slate-500 py-8 text-center border-2 border-dashed rounded-lg">
+                              <FileText className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                              Nenhum exame solicitado
+                            </div>
+                          ) : (
+                            examList.map((exam) => (
+                              <div key={exam.id} className="border rounded-lg p-3 space-y-2">
+                                <div className="flex items-start justify-between">
+                                  <div className="flex-1">
+                                    <div className="flex items-center gap-2">
+                                      <h4 className="font-medium text-sm">{exam.name}</h4>
+                                      <div className={`px-2 py-1 rounded-full text-xs font-medium ${
+                                        exam.urgency === 'urgent' ? 'bg-red-100 text-red-700' :
+                                        exam.urgency === 'priority' ? 'bg-yellow-100 text-yellow-700' :
+                                        'bg-green-100 text-green-700'
+                                      }`}>
+                                        {exam.urgency === 'urgent' ? 'Urgente' :
+                                         exam.urgency === 'priority' ? 'Prioritário' : 'Rotina'}
+                                      </div>
+                                    </div>
+                                    
+                                    {exam.template && (
+                                      <div className="mt-2 text-xs text-slate-600 space-y-1">
+                                        <div><strong>Categoria:</strong> {exam.template.category}</div>
+                                        <div><strong>Instruções:</strong> {exam.template.instructions}</div>
+                                        <div><strong>Preparo:</strong> {exam.template.preparation}</div>
+                                      </div>
+                                    )}
+                                    
+                                    {exam.customInstructions && (
+                                      <div className="mt-2 p-2 bg-blue-50 rounded text-xs">
+                                        <strong>Instruções específicas:</strong> {exam.customInstructions}
+                                      </div>
+                                    )}
+                                  </div>
+                                  
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setExamList(prev => prev.filter(e => e.id !== exam.id))}
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </Button>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Ações com Exames */}
+                      {examList.length > 0 && (
+                        <div className="pt-3 border-t">
+                          <div className="flex gap-2">
+                            <Button variant="outline" size="sm" className="flex-1">
+                              <FileText className="w-4 h-4 mr-1" />
+                              Gerar Solicitação
+                            </Button>
+                            <Button variant="outline" size="sm" className="flex-1">
+                              <Send className="w-4 h-4 mr-1" />
+                              Enviar por Email
+                            </Button>
+                          </div>
+                          <div className="mt-2 text-xs text-slate-500 text-center">
+                            {examList.length} exame(s) • {examList.filter(e => e.urgency === 'urgent').length} urgente(s)
+                          </div>
+                        </div>
+                      )}
+                    </TabsContent>
+
+                    <TabsContent value="receitas" className="space-y-4 mt-4">
+                      <div className="space-y-2">
+                        <Input
+                          placeholder="Medicamento"
+                          value={rxDraft.name}
+                          onChange={(e) => setRxDraft({...rxDraft, name: e.target.value})}
+                        />
+                        <Input
+                          placeholder="Dose"
+                          value={rxDraft.dose}
+                          onChange={(e) => setRxDraft({...rxDraft, dose: e.target.value})}
+                        />
+                        <Input
+                          placeholder="Como usar"
+                          value={rxDraft.indication}
+                          onChange={(e) => setRxDraft({...rxDraft, indication: e.target.value})}
+                        />
+                        <Button onClick={addMedication} size="sm" className="w-full">
+                          <Plus className="w-4 h-4 mr-1" />
+                          Adicionar
+                        </Button>
+                      </div>
+
+                      <div className="space-y-2">
+                        {rxList.length === 0 ? (
+                          <div className="text-sm text-slate-500 py-4 text-center border-2 border-dashed rounded-lg">
+                            Nenhuma prescrição
+                          </div>
+                        ) : (
+                          rxList.map((rx) => (
+                            <div key={rx.id} className="border rounded-lg p-3">
+                              <div className="flex justify-between">
+                                <div>
+                                  <div className="font-medium text-sm">
+                                    {rx.name} {rx.dose && `- ${rx.dose}`}
+                                  </div>
+                                  {rx.indication && (
+                                    <div className="text-sm text-slate-600">{rx.indication}</div>
+                                  )}
+                                </div>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => setRxList(prev => prev.filter(r => r.id !== rx.id))}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </Button>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </TabsContent>
+                  </Tabs>
+                </div>
+
+                <div className="border-t p-4 bg-slate-50">
+                  {validationErrors.length > 0 && (
+                    <div className="mb-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
+                      ⚠️ Campos obrigatórios: {validationErrors.join(", ")}
+                    </div>
+                  )}
+                  
+                  <div className="flex gap-2">
+                    <Button variant="outline" size="sm" className="flex-1">
+                      <Save className="w-4 h-4 mr-1" />
+                      Salvar
+                    </Button>
+                    <Button
+                      className="flex-1 bg-emerald-600 hover:bg-emerald-700"
+                      disabled={!canFinalize}
+                      onClick={() => setConfirmEndOpen(true)}
+                    >
+                      <CheckCircle className="w-4 h-4 mr-1" />
+                      Finalizar
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Dialogs */}
+        
+        {/* Chat */}
+        <Drawer open={chatOpen} onOpenChange={setChatOpen}>
+          <DrawerContent>
+            <DrawerHeader>
+              <DrawerTitle className="flex items-center gap-2">
+                <MessagesSquare className="w-5 h-5" />
+                Chat com {patient.name}
+              </DrawerTitle>
+            </DrawerHeader>
+            <div className="max-w-2xl mx-auto w-full px-4 pb-6">
+              <div className="h-80 border rounded-lg bg-white overflow-auto p-3 mb-3">
+                {chatMessages.length === 0 ? (
+                  <div className="text-center text-slate-500 mt-20">
+                    <MessagesSquare className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                    <div>Nenhuma mensagem</div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {chatMessages.map((msg) => (
+                      <div key={msg.id} className={`flex ${msg.sender === 'doctor' ? 'justify-end' : 'justify-start'}`}>
+                        <div className={`max-w-xs px-3 py-2 rounded-lg text-sm ${
+                          msg.sender === 'doctor' 
+                            ? 'bg-blue-600 text-white' 
+                            : 'bg-slate-100 text-slate-900'
+                        }`}>
+                          {msg.message}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Digite sua mensagem..."
+                  value={newMessage}
+                  onChange={(e) => setNewMessage(e.target.value)}
+                  onKeyPress={(e) => e.key === 'Enter' && sendChatMessage()}
+                />
+                <Button onClick={sendChatMessage}>
+                  <Send className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+          </DrawerContent>
+        </Drawer>
+
+        {/* Help */}
+        <Drawer open={helpOpen} onOpenChange={setHelpOpen}>
+          <DrawerContent>
+            <DrawerHeader>
+              <DrawerTitle className="flex items-center gap-2">
+                <HelpCircle className="w-5 h-5" />
+                Central de Ajuda
+              </DrawerTitle>
+            </DrawerHeader>
+            <div className="max-w-2xl mx-auto w-full px-4 pb-6 space-y-4">
+              <Input placeholder="O que você está procurando?" />
+              
+              <div className="grid gap-3">
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">Atalhos</CardTitle>
+                  </CardHeader>
+                  <CardContent className="text-sm space-y-1">
+                    <div><kbd className="px-1 bg-slate-100 rounded">Ctrl+M</kbd> - Microfone</div>
+                    <div><kbd className="px-1 bg-slate-100 rounded">Ctrl+D</kbd> - Câmera</div>
+                    <div><kbd className="px-1 bg-slate-100 rounded">Ctrl+S</kbd> - Salvar</div>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">Dúvidas Frequentes</CardTitle>
+                  </CardHeader>
+                  <CardContent className="text-sm space-y-2">
+                    <div className="flex justify-between">
+                      <span>Como prescrever?</span>
+                      <Button variant="ghost" size="sm">Ver</Button>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Problemas de áudio</span>
+                      <Button variant="ghost" size="sm">Ver</Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+
+              <Button className="w-full bg-blue-600 hover:bg-blue-700">
+                Falar com Suporte
+              </Button>
+            </div>
+          </DrawerContent>
+        </Drawer>
+
+        {/* Confirm End */}
+        <Dialog open={confirmEndOpen} onOpenChange={setConfirmEndOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-500" />
+                Finalizar Atendimento
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3">
+              <p>Tem certeza que deseja finalizar?</p>
+              
+              <div className="bg-slate-50 rounded-lg p-3 text-sm">
+                <div className="font-medium mb-2">Resumo:</div>
+                <div className="space-y-1 text-slate-600">
+                  <div>• Paciente: {patient.name}</div>
+                  <div>• Duração: {formatElapsed(elapsed)}</div>
+                  <div>• Diagnóstico: {diagnosis?.label || "Não definido"}</div>
+                  <div>• Prescrições: {rxList.length}</div>
+                  <div>• Exames: {examList.length}</div>
+                </div>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setConfirmEndOpen(false)}>
+                Cancelar
+              </Button>
+              <Button 
+                className="bg-emerald-600 hover:bg-emerald-700" 
+                onClick={finalizeConsultation}
+                disabled={!canFinalize}
+              >
+                Finalizar
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Feedback */}
+        <Dialog open={feedbackOpen} onOpenChange={setFeedbackOpen}>
+          <DialogContent className="sm:max-w-[600px]">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <CheckCircle className="w-5 h-5 text-green-600" />
+                Atendimento Finalizado
+              </DialogTitle>
+            </DialogHeader>
+            
+            <div className="grid md:grid-cols-2 gap-6">
+              <div className="space-y-4">
+                <h4 className="font-medium">Avaliação do Atendimento</h4>
+                
+                <div>
+                  <Label className="text-sm">Dificuldades?</Label>
+                  <Textarea 
+                    placeholder="Descreva eventuais problemas..."
+                    className="mt-1"
+                  />
+                </div>
+
+                <div>
+                  <Label className="text-sm">Problemas técnicos?</Label>
+                  <div className="space-y-2 mt-2">
+                    {["Áudio", "Vídeo", "Conexão", "Sistema lento"].map(issue => (
+                      <label key={issue} className="flex items-center gap-2 text-sm">
+                        <Switch />
+                        {issue}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <h4 className="font-medium">Avaliação do Paciente</h4>
+                
+                <div className="bg-slate-50 rounded-lg p-4 text-center">
+                  <div className="text-sm text-slate-600 mb-2">Satisfação</div>
+                  <div className="flex justify-center gap-1 text-2xl mb-2">
+                    {[1,2,3,4,5].map(star => (
+                      <Star key={star} className="w-6 h-6 fill-yellow-400 text-yellow-400" />
+                    ))}
+                  </div>
+                  <div className="text-sm font-medium">Excelente (5/5)</div>
+                </div>
+
+                <div className="text-sm text-slate-600">
+                  "Muito bom atendimento, médico atencioso!"
+                </div>
+              </div>
+            </div>
+
+            <DialogFooter className="mt-6">
+              <Button 
+                onClick={() => {
+                  setFeedbackOpen(false);
+                  setConsultationStatus("waiting");
+                  setElapsed(0);
+                }}
+                className="w-full bg-blue-600 hover:bg-blue-700"
+              >
+                Próximo Atendimento
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+    </TooltipProvider>
+  );
+}

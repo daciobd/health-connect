@@ -1,0 +1,65 @@
+No seu DialogContent eu vejo grid e max-w-2xl, mas sem limite de altura e sem overflow. A div interna tem classe consent-scroll, porém não há CSS dizendo que ela deve rolar. Resultado: o conteúdo cresce além da viewport e o body fica travado (padrão do Radix).
+
+Segue um patch bem direto pro arquivo client/src/components/AIConsentBanner.tsx:
+
+Patch (Tailwind) — faz rolar e fecha certinho
+tsx
+Copiar
+Editar
+// ...
+<Dialog open={open} onOpenChange={setOpen}>
+  <DialogContent
+    aria-describedby="ai-consent-desc"
+    className="
+      max-w-2xl w-[min(92vw,42rem)]
+      max-h-[80vh]           /* limite de altura do modal */
+      p-0                    /* footer gruda sem “pulo” */
+      overflow-hidden        /* esconde overflow do container */
+      grid grid-rows-[1fr_auto]  /* área rolável + footer fixo */
+    "
+  >
+    <div className="consent-scroll overflow-y-auto p-6 max-h-[70vh]">
+      <DialogHeader className="mb-2">
+        <DialogTitle className="flex items-center gap-2">
+          {/* ... título ... */}
+        </DialogTitle>
+        <DialogDescription id="ai-consent-desc">
+          Este assistente de IA é apenas para APOIO...
+        </DialogDescription>
+      </DialogHeader>
+
+      {/* TODO: todo o texto do disclaimer aqui */}
+    </div>
+
+    <DialogFooter className="sticky bottom-0 bg-background border-t p-4 flex gap-2">
+      <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
+      <Button
+        onClick={async () => {
+          const r = await fetch("/api/medical/consent", {
+            method: "POST",
+            credentials: "include",
+            headers: {"Content-Type":"application/json"},
+            body: JSON.stringify({ consent: true }),
+          });
+          if (r.ok) setOpen(false);            // fecha sem refresh
+        }}
+      >
+        Entendi — Autorizar IA
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+(Opcional) CSS global — garante no Safari tb
+css
+Copiar
+Editar
+/* global.css */
+.consent-scroll { -webkit-overflow-scrolling: touch; }
+Por que isso resolve
+max-h-[80vh] + overflow-hidden no DialogContent impede o modal de crescer além da tela.
+
+grid-rows-[1fr_auto] separa em área rolável + footer fixo.
+
+overflow-y-auto na consent-scroll faz a rolagem acontecer no conteúdo do modal.
+
+setOpen(false) no botão de autorizar fecha o diálogo sem recarregar.

@@ -1,0 +1,411 @@
+# PR: Autenticação, Postgres (Drizzle) e Guardas de Rota (MVP)
+
+> Monorepo: `HealthConnect/`
+
+Este PR implementa a base para autenticação, persistência real em Postgres via Drizzle ORM, e guardas de rota no front-end. Mantém a organização atual (client/server/shared) e prepara o terreno para entidades clínicas e futuras features.
+
+---
+
+## 🧩 Resumo das mudanças
+
+* **`shared/schema.ts`**: substitui `password` por `passwordHash`, adiciona `role`, `createdAt`, `updatedAt`.
+* **`server/db.ts` (novo)**: conexão Postgres e export do `db` (Drizzle).
+* **`server/routes.ts`**: adiciona rotas de **Auth** (`/api/auth/register`, `/api/auth/login`, `/api/logout`, `/api/me`).
+* **`server/index.ts`**: hardening com `helmet`, `cors` restrito, `rate-limit`, parsing de cookies.
+* **Front-end**: `client/src/lib/api.ts` (util), `client/src/hooks/useAuth.ts` e `client/src/components/Protected.tsx`;
+  rotas protegidas no `App.tsx`.
+* **`.env.example` (novo)** com variáveis de ambiente mínimas.
+* **`package.json`** (raiz `HealthConnect/`): dependências necessárias e scripts de banco (`db:generate`, `db:push`).
+
+> **Nota**: migrações Drizzle podem ser geradas com `drizzle-kit`. Este PR inclui o schema; gere e aplique as migrações no seu ambiente.
+
+---
+
+## ⚙️ Como testar localmente
+
+1. **Criar `.env`** na raiz de `HealthConnect/` inspirado em `.env.example`.
+
+2. **Instalar deps** no diretório `HealthConnect/`:
+
+```bash
+npm i pg bcryptjs jsonwebtoken cookie-parser zod helmet cors express-rate-limit drizzle-orm
+```
+
+*(dev deps já existem: `drizzle-kit`, etc.)*
+
+3. **Gerar/aplicar migrações**:
+
+```bash
+npm run db:generate
+npm run db:push
+```
+
+4. **Subir app** (um único servidor serve API + client):
+
+```bash
+npm run dev
+```
+
+5. **Fluxo de autenticação**:
+
+```bash
+# Registrar
+curl -i -X POST http://localhost:5000/api/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"medico","password":"SenhaF0rte!","role":"doctor"}'
+
+# Login (salva cookie)
+curl -i -c cookies.txt -X POST http://localhost:5000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"medico","password":"SenhaF0rte!"}'
+
+# Ver perfil
+curl -b cookies.txt http://localhost:5000/api/me
+```
+
+Abra `http://localhost:5000/` — páginas principais ficam sob `Protected` e exigem sessão.
+
+---
+
+## 🔐 Variáveis de ambiente
+
+```dotenv
+# .env.example
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/telemed
+JWT_SECRET=troque_isto_por_uma_string_bem_grande_e_aleatoria
+CORS_ORIGIN=http://localhost:5173,http://localhost:5000
+NODE_ENV=development
+```
+
+> Em produção, mantenha `secure: true` no cookie (já habilitado quando `NODE_ENV=production`).
+
+---
+
+## 📦 package.json (scripts e deps)
+
+```diff
+diff --git a/HealthConnect/package.json b/HealthConnect/package.json
+--- a/HealthConnect/package.json
++++ b/HealthConnect/package.json
+@@
+   "name": "rest-express",
+   "scripts": {
+-    "dev": "...",
+-    "build": "...",
+-    "start": "...",
+-    "check": "...",
+-    "db:push": "drizzle-kit push"
++    "dev": "tsx server/index.ts",
++    "build": "tsc -p tsconfig.json",
++    "start": "node dist/server/index.js",
++    "check": "tsc --noEmit",
++    "db:generate": "drizzle-kit generate",
++    "db:push": "drizzle-kit push"
+   },
+   "dependencies": {
++    "bcryptjs": "^2.4.3",
++    "cookie-parser": "^1.4.6",
++    "cors": "^2.8.5",
++    "drizzle-orm": "^0.32.0",
++    "express-rate-limit": "^7.1.5",
++    "helmet": "^7.1.0",
++    "jsonwebtoken": "^9.0.2",
++    "pg": "^8.11.5",
++    "zod": "^3.23.8"
+   }
+ }
+```
+
+> Ajuste o comando `dev` conforme o que já utilizam (Replit, Vite integrado). A linha acima supõe execução do servidor SSR único.
+
+---
+
+## 🗄️ Drizzle: conexão Postgres
+
+**Novo arquivo:** `HealthConnect/server/db.ts`
+
+```ts
+import { drizzle } from "drizzle-orm/node-postgres";
+import pg from "pg";
+import { z } from "zod";
+
+const env = z.object({ DATABASE_URL: z.string() }).parse(process.env);
+export const pool = new pg.Pool({
+  connectionString: env.DATABASE_URL,
+  ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false,
+});
+
+export const db = drizzle(pool);
+```
+
+---
+
+## 🧱 Schema compartilhado (Drizzle)
+
+**Atualizar:** `HealthConnect/shared/schema.ts`
+
+```diff
+-import { sql } from "drizzle-orm";
+-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
++import { sql } from "drizzle-orm";
++import { pgTable, text, varchar, timestamp } from "drizzle-orm/pg-core";
+ import { createInsertSchema } from "drizzle-zod";
+ import { z } from "zod";
+
+ export const users = pgTable("users", {
+   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+-  username: text("username").notNull().unique(),
+-  password: text("password").notNull(),
++  username: text("username").notNull().unique(),
++  role: varchar("role").notNull().default("patient"),
++  passwordHash: text("password_hash").notNull(),
++  createdAt: timestamp("created_at").defaultNow().notNull(),
++  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+ });
+
+-export const insertUserSchema = createInsertSchema(users).pick({
+-  username: true,
+-  password: true,
+-});
++export const insertUserSchema = z.object({
++  username: z.string().min(3),
++  password: z.string().min(8),
++  role: z.enum(["doctor","patient","admin"]).default("patient"),
++});
+
+-export type InsertUser = z.infer<typeof insertUserSchema>;
+ export type User = typeof users.$inferSelect;
++export type InsertUser = z.infer<typeof insertUserSchema>;
+```
+
+> As migrações devem refletir a troca de coluna `password` → `password_hash` e os novos campos.
+
+---
+
+## 🚧 Middlewares de segurança e CORS
+
+**Atualizar:** `HealthConnect/server/index.ts`
+
+```diff
+ import express, { type Request, Response, NextFunction } from "express";
+ import { registerRoutes } from "./routes";
+ import { setupVite, serveStatic, log } from "./vite";
++import helmet from "helmet";
++import cors from "cors";
++import rateLimit from "express-rate-limit";
++import cookieParser from "cookie-parser";
+
+ const app = express();
+ app.use(express.json());
+ app.use(express.urlencoded({ extended: false }));
++app.use(cookieParser());
++
++const corsOrigin = (process.env.CORS_ORIGIN ?? "http://localhost:5173").split(",");
++app.use(cors({ origin: corsOrigin, credentials: true }));
++app.use(helmet());
++app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 300 }));
+```
+
+> Mantém o logger atual e o hook de tempo de resposta como já existente no arquivo.
+
+---
+
+## 🔑 Rotas de Autenticação (JWT em cookie HttpOnly)
+
+**Atualizar:** `HealthConnect/server/routes.ts`
+
+```ts
+import type { Express } from "express";
+import { createServer, type Server } from "http";
+import { createHash } from "crypto";
+import { z } from "zod";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { db } from "./db";
+import { users } from "@shared/schema";
+import { eq } from "drizzle-orm";
+
+export async function registerRoutes(app: Express): Promise<Server> {
+  // Env
+  const env = z.object({
+    JWT_SECRET: z.string().min(32),
+  }).parse(process.env);
+
+  const registerSchema = z.object({
+    username: z.string().min(3),
+    password: z.string().min(8),
+    role: z.enum(["doctor","patient","admin"]).default("patient"),
+  });
+
+  app.post("/api/auth/register", async (req, res, next) => {
+    try {
+      const { username, password, role } = registerSchema.parse(req.body);
+      const exists = await db.select().from(users).where(eq(users.username, username)).limit(1);
+      if (exists.length) return res.status(409).json({ error: "username_taken" });
+      const passwordHash = await bcrypt.hash(password, 12);
+      await db.insert(users).values({ username, role, passwordHash });
+      return res.status(201).json({ ok: true });
+    } catch (e) { next(e); }
+  });
+
+  const loginSchema = registerSchema.pick({ username: true, password: true });
+  app.post("/api/auth/login", async (req, res, next) => {
+    try {
+      const { username, password } = loginSchema.parse(req.body);
+      const found = await db.select().from(users).where(eq(users.username, username)).limit(1);
+      if (!found.length) return res.status(401).json({ error: "invalid_credentials" });
+      const user = found[0];
+      const ok = await bcrypt.compare(password, user.passwordHash);
+      if (!ok) return res.status(401).json({ error: "invalid_credentials" });
+      const token = jwt.sign({ sub: user.id, role: user.role }, env.JWT_SECRET, { expiresIn: "7d" });
+      res.cookie("auth", token, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+      return res.json({ ok: true });
+    } catch (e) { next(e); }
+  });
+
+  app.post("/api/logout", (req, res) => {
+    res.clearCookie("auth", { path: "/" });
+    res.json({ ok: true });
+  });
+
+  app.get("/api/me", (req, res) => {
+    const token = req.cookies?.auth;
+    if (!token) return res.status(401).end();
+    try {
+      const payload = jwt.verify(token, env.JWT_SECRET) as any;
+      return res.json({ id: payload.sub, role: payload.role });
+    } catch {
+      return res.status(401).end();
+    }
+  });
+
+  const httpServer = createServer(app);
+  return httpServer;
+}
+```
+
+---
+
+## 🧭 Front-end: util de API, Auth hook e Protected
+
+**Novo:** `HealthConnect/client/src/lib/api.ts`
+
+```ts
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, {
+    credentials: "include",
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  if (!res.ok) throw new Error(`${res.status}`);
+  return res.status === 204 ? (undefined as T) : await res.json();
+}
+```
+
+**Novo:** `HealthConnect/client/src/hooks/useAuth.ts`
+
+```ts
+import { useQuery } from "@tanstack/react-query";
+
+export function useAuth() {
+  return useQuery({
+    queryKey: ["me"],
+    queryFn: async () => {
+      const res = await fetch("/api/me", { credentials: "include" });
+      if (!res.ok) throw new Error("unauthorized");
+      return res.json() as Promise<{ id: string; role: "doctor"|"patient"|"admin" } >;
+    },
+    retry: false,
+  });
+}
+```
+
+**Novo:** `HealthConnect/client/src/components/Protected.tsx`
+
+```tsx
+import { ReactNode } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { Card, CardContent } from "@/components/ui/card";
+
+export default function Protected({ children }: { children: ReactNode }) {
+  const { data, isLoading, isError } = useAuth();
+  if (isLoading) return <div className="p-6 text-center">Verificando sessão…</div>;
+  if (isError || !data) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Card className="w-full max-w-md mx-4">
+          <CardContent className="pt-6 space-y-3">
+            <h2 className="text-xl font-semibold">Você precisa entrar</h2>
+            <p className="text-sm text-muted-foreground">Faça login via API `/api/auth/login` (temporário).
+            Depois recarregue a página.</p>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
+```
+
+**Atualizar:** `HealthConnect/client/src/App.tsx` (envolver páginas)
+
+```diff
+ import { Switch, Route } from "wouter";
+ import { queryClient } from "./lib/queryClient";
+ import { QueryClientProvider } from "@tanstack/react-query";
+ import { Toaster } from "@/components/ui/toaster";
+ import { TooltipProvider } from "@/components/ui/tooltip";
+ import NotFound from "@/pages/not-found";
+ import Consultation from "@/pages/consultation";
+ import ExamRequest from "@/pages/exam-request";
+ import EnhancedConsultation from "@/pages/enhanced-consultation";
++import Protected from "@/components/Protected";
+
+ function Router() {
+   return (
+     <Switch>
+-      <Route path="/" component={EnhancedConsultation} />
+-      <Route path="/consultation" component={Consultation} />
+-      <Route path="/enhanced" component={EnhancedConsultation} />
++      <Route path="/" component={() => (
++        <Protected><EnhancedConsultation/></Protected>
++      )} />
++      <Route path="/consultation" component={() => (
++        <Protected><Consultation/></Protected>
++      )} />
++      <Route path="/enhanced" component={() => (
++        <Protected><EnhancedConsultation/></Protected>
++      )} />
+       <Route> <NotFound /> </Route>
+     </Switch>
+   );
+ }
+```
+
+---
+
+## 🧪 Quick checks (curl)
+
+* 401 sem login: `curl -i http://localhost:5000/api/me`
+* registra → login → `/api/me` 200
+* UI: páginas principais mostram aviso de login até autenticar.
+
+---
+
+## ✅ Próximos passos sugeridos (pós-merge)
+
+* Criar entidades: `patients`, `doctors`, `appointments`, `consultations`, `exam_orders`.
+* Middleware `requireRole("doctor")` e aplicação em rotas clínicas.
+* Geração de PDF (receitas/solicitações) e upload S3-compatible (URLs assinadas).
+* Sentry e Request-Id nos logs; masking de PII.
+* Seeds e **/login** simples no front (form) para fluxo completo.
+
+---
+
+Qualquer ajuste de estilo/arquitetura que queiram (ex.: separar `auth.controller`/`auth.service`), eu adapto no mesmo PR. 👌
